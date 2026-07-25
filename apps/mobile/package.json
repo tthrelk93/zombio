@@ -1,0 +1,49 @@
+{
+  "name": "@zombio/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "android": "expo run:android",
+    "build": "expo export --platform all",
+    "dev": "expo start --dev-client",
+    "ios": "expo run:ios",
+    "lint": "eslint . --ignore-pattern .expo",
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "validate": "pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "catalog:",
+    "@tanstack/react-query": "catalog:",
+    "@zombio/contracts": "workspace:*",
+    "expo": "catalog:",
+    "expo-constants": "catalog:",
+    "expo-dev-client": "catalog:",
+    "expo-device": "catalog:",
+    "expo-linking": "catalog:",
+    "expo-location": "catalog:",
+    "expo-notifications": "catalog:",
+    "expo-router": "catalog:",
+    "expo-secure-store": "catalog:",
+    "expo-splash-screen": "catalog:",
+    "expo-status-bar": "catalog:",
+    "expo-system-ui": "catalog:",
+    "expo-task-manager": "catalog:",
+    "expo-updates": "catalog:",
+    "react": "catalog:",
+    "react-native": "catalog:",
+    "react-native-safe-area-context": "catalog:",
+    "react-native-screens": "catalog:",
+    "react-native-worklets": "catalog:",
+    "zustand": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@testing-library/react-native": "catalog:",
+    "@react-native/metro-config": "catalog:",
+    "@types/react": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

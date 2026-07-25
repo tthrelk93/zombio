@@ -1,0 +1,52 @@
+{
+  "name": "zombio",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev --parallel",
+    "lint": "eslint .",
+    "typecheck": "turbo run typecheck",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:e2e": "playwright test",
+    "test:load": "pnpm --filter @zombio/load test",
+    "validate": "pnpm lint && pnpm typecheck && pnpm test",
+    "validate:contracts": "pnpm exec tsc -p packages/contracts/tsconfig.json --noEmit && pnpm exec vitest run packages/contracts",
+    "validate:database": "pnpm exec tsc -p packages/database/tsconfig.json --noEmit && pnpm exec vitest run packages/database",
+    "validate:test-support": "pnpm exec tsc -p packages/test-support/tsconfig.json --noEmit && pnpm exec vitest run packages/test-support",
+    "validate:foundation": "node scripts/validate-foundation.mjs",
+    "check:boundaries": "node scripts/check-contract-boundaries.mjs",
+    "validate:api": "pnpm --filter @zombio/api validate",
+    "validate:admin": "pnpm --filter @zombio/admin validate",
+    "validate:mobile": "pnpm --filter @zombio/mobile validate",
+    "validate:game-engine": "pnpm --filter @zombio/game-engine validate",
+    "validate:location": "pnpm --filter @zombio/location validate",
+    "validate:notifications": "pnpm --filter @zombio/notifications validate",
+    "db:migrate": "pnpm --filter @zombio/database migrate",
+    "db:rollback": "pnpm --filter @zombio/database rollback",
+    "db:check": "pnpm --filter @zombio/database check",
+    "compose:config": "docker compose config",
+    "tls:generate": "./scripts/generate-local-tls.sh",
+    "format": "prettier --write apps docker-compose.yml eslint.config.mjs infra package.json packages pnpm-lock.yaml pnpm-workspace.yaml prettier.config.mjs scripts tools tsconfig.base.json turbo.json vitest.workspace.ts",
+    "format:check": "prettier --check apps docker-compose.yml eslint.config.mjs infra package.json packages pnpm-lock.yaml pnpm-workspace.yaml prettier.config.mjs scripts tools tsconfig.base.json turbo.json vitest.workspace.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "catalog:",
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "prettier": "catalog:",
+    "tsx": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:",
+    "vitest": "catalog:"
+  }
+}

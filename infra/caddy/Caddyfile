@@ -1,0 +1,14 @@
+{
+  auto_https off
+  admin off
+}
+
+https://api.zombio.test:8443 {
+  tls /certs/server.pem /certs/server-key.pem
+  reverse_proxy host.docker.internal:3000
+}
+
+https://admin.zombio.test:8444 {
+  tls /certs/server.pem /certs/server-key.pem
+  reverse_proxy host.docker.internal:3001
+}
