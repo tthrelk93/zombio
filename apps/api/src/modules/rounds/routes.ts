@@ -38,7 +38,11 @@ export async function registerRoundRoutes(
     async (request, reply) => {
       try {
         await dependencies.auth.authenticateAccessToken(bearerToken(request));
-        return await dependencies.rounds.listRounds(request.query);
+        return await dependencies.rounds.listRounds({
+          limit: request.query.limit,
+          ...(request.query.cursor === undefined ? {} : { cursor: request.query.cursor }),
+          ...(request.query.status === undefined ? {} : { status: request.query.status }),
+        });
       } catch (error) {
         return sendApiModuleError(error, reply, request.id);
       }
