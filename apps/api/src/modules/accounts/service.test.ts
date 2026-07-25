@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ManualClock } from '@zombio/test-support';
 
-import { ApiModuleError } from '../auth/errors';
+import type { ApiModuleError } from '../auth/errors';
 import type { PasswordHasher } from '../auth/password';
 import {
   AccountService,
@@ -26,7 +26,7 @@ function accountStore(
     createAccount,
     getAccount: vi.fn(async () => ACCOUNT),
     registerDevice: vi.fn(async (input) => ({
-      kind: 'registered',
+      kind: 'registered' as const,
       registration: {
         deviceId: input.deviceId,
         platform: input.platform,
@@ -126,7 +126,7 @@ describe('AccountService', () => {
         'eligibility-token',
         'request-2',
       ),
-    ).rejects.toMatchObject<ApiModuleError>({ code: 'CONSENT_REQUIRED' });
+    ).rejects.toMatchObject({ code: 'CONSENT_REQUIRED' } satisfies Partial<ApiModuleError>);
     expect(passwords.hash).not.toHaveBeenCalled();
     expect(createAccount).not.toHaveBeenCalled();
   });

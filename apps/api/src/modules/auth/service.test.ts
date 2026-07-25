@@ -22,7 +22,7 @@ function authStore(): AuthStore {
     })),
     findCredentialByEmail: vi.fn(async () => ({
       accountId: ACCOUNT_ID,
-      accountStatus: 'active',
+      accountStatus: 'active' as const,
       adultEligible: true,
       currentConsent: true,
       passwordHash: 'stored-password-hash',
@@ -30,7 +30,7 @@ function authStore(): AuthStore {
     })),
     getSessionPrincipal: vi.fn(async () => ({
       accountId: ACCOUNT_ID,
-      accountStatus: 'active',
+      accountStatus: 'active' as const,
       adultEligible: true,
       currentConsent: true,
       playerId: PLAYER_ID,
@@ -39,7 +39,7 @@ function authStore(): AuthStore {
     recordLoginRejected: vi.fn(async () => undefined),
     revokeSession: vi.fn(async () => undefined),
     rotateRefreshSession: vi.fn(async () => ({
-      kind: 'rotated',
+      kind: 'rotated' as const,
       session: {
         accountId: ACCOUNT_ID,
         deviceId: DEVICE_ID,
