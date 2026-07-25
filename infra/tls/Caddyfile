@@ -1,0 +1,14 @@
+{
+  admin off
+  auto_https disable_redirects
+}
+
+api.zombio.test {
+  tls internal
+  reverse_proxy host.docker.internal:3000
+}
+
+admin.zombio.test {
+  tls internal
+  reverse_proxy host.docker.internal:5173
+}
