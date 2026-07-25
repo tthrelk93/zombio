@@ -1,60 +1,30 @@
-import type {
-  InfectionStatus,
-  ParticipantState,
-  RoundStatus,
-  ServerWebSocketMessage,
-} from '@zombio/contracts';
-
-export interface GameClock {
-  now(): Date;
-}
-
-export interface ParticipantSnapshot {
-  readonly id: string;
-  readonly playerId: string;
-  readonly state: ParticipantState;
-  readonly infectedAt: Date | null;
-  readonly immunityEndsAt: Date | null;
-  readonly incubationEndsAt: Date | null;
-  readonly revision: number;
-}
-
-export interface RoundSnapshot {
-  readonly id: string;
-  readonly status: RoundStatus;
-  readonly participants: readonly ParticipantSnapshot[];
-  readonly winnerPlayerId: string | null;
-  readonly revision: number;
-}
-
-export type GameCommand =
-  | { readonly type: 'round.start'; readonly roundId: string }
-  | {
-      readonly type: 'infection.start';
-      readonly roundId: string;
-      readonly attackerParticipantId: string;
-      readonly targetParticipantId: string;
-      readonly proximityEvidenceId: string;
-      readonly idempotencyKey: string;
-    }
-  | {
-      readonly type: 'infection.reverse';
-      readonly infectionAttemptId: string;
-      readonly idempotencyKey: string;
-    }
-  | { readonly type: 'time.advance'; readonly through: Date };
-
-export interface InfectionResult {
-  readonly infectionAttemptId: string;
-  readonly status: InfectionStatus;
-}
-
-export interface GameTransition {
-  readonly state: RoundSnapshot;
-  readonly events: readonly ServerWebSocketMessage[];
-  readonly infection: InfectionResult | null;
-}
-
-export interface GameEngine {
-  apply(state: RoundSnapshot, command: GameCommand): GameTransition;
-}
+export { DeterministicGameEngine, applyGameCommand } from './engine';
+export { reduceRoundEvent } from './reducer';
+export { replayRound } from './replay';
+export {
+  GAME_RULES,
+  INITIAL_ZOMBIE_ALGORITHM,
+  activeSurvivorCount,
+  chooseWinner,
+  selectInitialZombie,
+} from './rules';
+export { assertRoundInvariants, createRound, type CreateRoundInput } from './state';
+export {
+  GAME_RULE_VERSION,
+  type AdvanceTimeCommand,
+  type CommandRejectionReason,
+  type ForfeitParticipantCommand,
+  type ForfeitReason,
+  type GameCommand,
+  type GameEngine,
+  type GameEvent,
+  type GameTransition,
+  type InfectionAttemptSnapshot,
+  type ParticipantSeed,
+  type ParticipantSnapshot,
+  type ReverseInfectionCommand,
+  type RoundOutcome,
+  type RoundSnapshot,
+  type StartInfectionCommand,
+  type StartRoundCommand,
+} from './types';
