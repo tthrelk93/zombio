@@ -1,0 +1,297 @@
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+
+import type { AccountStatus, Platform } from '@zombio/contracts';
+
+import { ApiModuleError } from '../auth/errors';
+import type { PasswordHasher } from '../auth/password';
+import type { Clock } from '../auth/tokens';
+
+export interface AccountView {
+  readonly createdAt: string;
+  readonly displayName: string;
+  readonly email: string;
+  readonly id: string;
+  readonly status: AccountStatus;
+}
+
+export interface ConsentSubmission {
+  readonly locationProcessingAcceptedAt: string;
+  readonly privacyVersion: string;
+  readonly termsVersion: string;
+}
+
+export interface CreateAccountInput {
+  readonly consent: ConsentSubmission;
+  readonly displayName: string;
+  readonly email: string;
+  readonly password: string;
+}
+
+export interface EligibilityDecision {
+  readonly eligible: boolean;
+  readonly policyVersion: string;
+}
+
+export interface AdultEligibilityVerifier {
+  verify(evidence: unknown, evaluatedAt: Date): Promise<EligibilityDecision>;
+}
+
+export interface CurrentConsentPolicy {
+  readonly privacyVersion: string;
+  readonly termsVersion: string;
+}
+
+export interface DeviceRegistrationInput {
+  readonly appVersion: string;
+  readonly deviceId: string;
+  readonly locale: string;
+  readonly platform: Platform;
+  readonly pushToken: string;
+  readonly timeZone: string;
+}
+
+export interface DeviceRegistrationView {
+  readonly deviceId: string;
+  readonly platform: Platform;
+  readonly registeredAt: string;
+}
+
+export interface ProtectedPushToken {
+  readonly ciphertext: Uint8Array;
+  readonly hash: Uint8Array;
+}
+
+export interface PushTokenProtector {
+  protect(token: string): ProtectedPushToken;
+}
+
+export class AesGcmPushTokenProtector implements PushTokenProtector {
+  private readonly key: Uint8Array;
+
+  constructor(key: Uint8Array) {
+    if (key.byteLength !== 32) {
+      throw new RangeError('Push-token encryption keys must contain exactly 32 bytes');
+    }
+    this.key = key.slice();
+  }
+
+  protect(token: string): ProtectedPushToken {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.key, nonce);
+    const ciphertext = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+    const authenticationTag = cipher.getAuthTag();
+
+    return {
+      ciphertext: Buffer.concat([nonce, authenticationTag, ciphertext]),
+      hash: createHash('sha256').update(token, 'utf8').digest(),
+    };
+  }
+}
+
+export type CreateAccountStoreResult =
+  | { readonly kind: 'created'; readonly account: AccountView }
+  | { readonly kind: 'email-conflict' };
+
+export type DeviceRegistrationStoreResult =
+  | { readonly kind: 'registered'; readonly registration: DeviceRegistrationView }
+  | { readonly kind: 'owned-by-another-account' };
+
+export interface AccountStore {
+  createAccount(input: {
+    readonly consent: ConsentSubmission;
+    readonly displayName: string;
+    readonly eligibilityPolicyVersion: string;
+    readonly email: string;
+    readonly now: Date;
+    readonly passwordHash: string;
+    readonly requestId: string;
+  }): Promise<CreateAccountStoreResult>;
+  getAccount(accountId: string): Promise<AccountView | null>;
+  updateDisplayName(accountId: string, displayName: string, now: Date): Promise<AccountView | null>;
+  registerDevice(input: {
+    readonly accountId: string;
+    readonly appVersion: string;
+    readonly ciphertext: Uint8Array;
+    readonly deviceId: string;
+    readonly hash: Uint8Array;
+    readonly locale: string;
+    readonly now: Date;
+    readonly platform: Platform;
+    readonly timeZone: string;
+  }): Promise<DeviceRegistrationStoreResult>;
+  requestAccountDeletion(input: {
+    readonly accountId: string;
+    readonly effectiveAt: Date;
+    readonly now: Date;
+    readonly requestId: string;
+  }): Promise<{ readonly effectiveAt: Date; readonly requestedAt: Date } | null>;
+  withdrawConsent(input: {
+    readonly accountId: string;
+    readonly now: Date;
+    readonly requestId: string;
+  }): Promise<{ readonly withdrawnAt: Date } | null>;
+}
+
+export interface AccountServiceOptions {
+  readonly consent: CurrentConsentPolicy;
+  readonly deletionDelayMs?: number;
+}
+
+export class AccountService {
+  private readonly clock: Clock;
+  private readonly consent: CurrentConsentPolicy;
+  private readonly deletionDelayMs: number;
+  private readonly eligibility: AdultEligibilityVerifier;
+  private readonly passwords: PasswordHasher;
+  private readonly pushTokens: PushTokenProtector;
+  private readonly store: AccountStore;
+
+  constructor(
+    dependencies: {
+      readonly clock: Clock;
+      readonly eligibility: AdultEligibilityVerifier;
+      readonly passwords: PasswordHasher;
+      readonly pushTokens: PushTokenProtector;
+      readonly store: AccountStore;
+    },
+    options: AccountServiceOptions,
+  ) {
+    this.clock = dependencies.clock;
+    this.eligibility = dependencies.eligibility;
+    this.passwords = dependencies.passwords;
+    this.pushTokens = dependencies.pushTokens;
+    this.store = dependencies.store;
+    this.consent = options.consent;
+    this.deletionDelayMs = options.deletionDelayMs ?? 7 * 24 * 60 * 60_000;
+
+    if (!Number.isSafeInteger(this.deletionDelayMs) || this.deletionDelayMs < 0) {
+      throw new RangeError('Account deletion delay must be a non-negative integer');
+    }
+  }
+
+  async createAccount(
+    input: CreateAccountInput,
+    eligibilityEvidence: unknown,
+    requestId: string,
+  ): Promise<AccountView> {
+    const now = this.clock.now();
+    this.assertCurrentConsent(input.consent, now);
+    const decision = await this.eligibility.verify(eligibilityEvidence, now);
+    if (!decision.eligible) {
+      throw new ApiModuleError('ACCOUNT_DISABLED', 'Players must be at least 18 years old', 403);
+    }
+
+    const passwordHash = await this.passwords.hash(input.password);
+    const result = await this.store.createAccount({
+      consent: input.consent,
+      displayName: input.displayName.trim(),
+      eligibilityPolicyVersion: decision.policyVersion,
+      email: input.email.trim().toLowerCase(),
+      now,
+      passwordHash,
+      requestId,
+    });
+
+    if (result.kind === 'email-conflict') {
+      throw new ApiModuleError('CONFLICT', 'An account already exists for this email', 409);
+    }
+    return result.account;
+  }
+
+  async getAccount(accountId: string): Promise<AccountView> {
+    const account = await this.store.getAccount(accountId);
+    if (account === null) {
+      throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The account was not found', 404);
+    }
+    return account;
+  }
+
+  async updateAccount(accountId: string, displayName: string): Promise<AccountView> {
+    const account = await this.store.updateDisplayName(
+      accountId,
+      displayName.trim(),
+      this.clock.now(),
+    );
+    if (account === null) {
+      throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The account was not found', 404);
+    }
+    return account;
+  }
+
+  async registerDevice(
+    accountId: string,
+    pathDeviceId: string,
+    input: DeviceRegistrationInput,
+  ): Promise<DeviceRegistrationView> {
+    if (pathDeviceId !== input.deviceId) {
+      throw new ApiModuleError('VALIDATION_FAILED', 'Path and body device IDs must match', 400);
+    }
+
+    const protectedToken = this.pushTokens.protect(input.pushToken);
+    const result = await this.store.registerDevice({
+      accountId,
+      appVersion: input.appVersion,
+      ciphertext: protectedToken.ciphertext,
+      deviceId: input.deviceId,
+      hash: protectedToken.hash,
+      locale: input.locale,
+      now: this.clock.now(),
+      platform: input.platform,
+      timeZone: input.timeZone,
+    });
+    if (result.kind === 'owned-by-another-account') {
+      throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The device was not found', 404);
+    }
+    return result.registration;
+  }
+
+  async requestDeletion(
+    accountId: string,
+    requestId: string,
+  ): Promise<{ readonly effectiveAt: string; readonly requestedAt: string }> {
+    const now = this.clock.now();
+    const deletion = await this.store.requestAccountDeletion({
+      accountId,
+      effectiveAt: new Date(now.getTime() + this.deletionDelayMs),
+      now,
+      requestId,
+    });
+    if (deletion === null) {
+      throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The account was not found', 404);
+    }
+    return {
+      effectiveAt: deletion.effectiveAt.toISOString(),
+      requestedAt: deletion.requestedAt.toISOString(),
+    };
+  }
+
+  async withdrawConsent(accountId: string, requestId: string): Promise<string> {
+    const withdrawal = await this.store.withdrawConsent({
+      accountId,
+      now: this.clock.now(),
+      requestId,
+    });
+    if (withdrawal === null) {
+      throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The account was not found', 404);
+    }
+    return withdrawal.withdrawnAt.toISOString();
+  }
+
+  private assertCurrentConsent(consent: ConsentSubmission, now: Date): void {
+    if (
+      consent.termsVersion !== this.consent.termsVersion ||
+      consent.privacyVersion !== this.consent.privacyVersion
+    ) {
+      throw new ApiModuleError('CONSENT_REQUIRED', 'Current terms and privacy consent are required', 403);
+    }
+
+    const acceptedAt = new Date(consent.locationProcessingAcceptedAt);
+    if (!Number.isFinite(acceptedAt.getTime()) || acceptedAt.getTime() > now.getTime()) {
+      throw new ApiModuleError(
+        'VALIDATION_FAILED',
+        'Location-processing consent time must be a valid past instant',
+        400,
+      );
+    }
+  }
+}
