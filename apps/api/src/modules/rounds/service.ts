@@ -37,7 +37,7 @@ export interface RoundStateView {
 
 export interface RoundListView {
   readonly page: { readonly nextCursor: string | null };
-  readonly rounds: readonly RoundSummaryView[];
+  readonly rounds: RoundSummaryView[];
 }
 
 export type JoinRoundStoreResult =

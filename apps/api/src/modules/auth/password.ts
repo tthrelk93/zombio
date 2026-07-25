@@ -1,4 +1,4 @@
-import { Algorithm, hash, verify } from '@node-rs/argon2';
+import { hash, verify } from '@node-rs/argon2';
 
 export interface PasswordHasher {
   hash(password: string): Promise<string>;
@@ -27,7 +27,7 @@ export class Argon2idPasswordHasher implements PasswordHasher {
 
   hash(password: string): Promise<string> {
     return hash(password, {
-      algorithm: Algorithm.Argon2id,
+      algorithm: 2,
       memoryCost: this.memoryCost,
       outputLen: this.outputLen,
       parallelism: this.parallelism,
