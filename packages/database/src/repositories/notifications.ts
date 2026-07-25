@@ -88,6 +88,13 @@ function assertValidDate(value: Date, field: string): void {
   }
 }
 
+// The sealed schema composes Generated<ColumnType<...>> for generated timestamps.
+// Kysely consequently exposes the nested ColumnType as the write type even though
+// the PostgreSQL driver value is still a Date.
+function generatedTimestamp(value: Date): never {
+  return value as never;
+}
+
 export class PostgresNotificationRepository {
   constructor(private readonly database: Kysely<Database>) {}
 
@@ -235,7 +242,7 @@ export class PostgresNotificationRepository {
           device_id: input.deviceId,
           notification_type: input.notificationType,
           payload: input.payload as never,
-          available_at: input.availableAt,
+          available_at: generatedTimestamp(input.availableAt),
           expires_at: input.expiresAt,
         })
         .returning('id')
@@ -311,7 +318,7 @@ export class PostgresNotificationRepository {
         status: input.status,
         provider_message_id: input.providerMessageId,
         provider_error_code: input.providerErrorCode,
-        attempted_at: input.attemptedAt,
+        attempted_at: generatedTimestamp(input.attemptedAt),
       })
       .execute();
   }
@@ -320,7 +327,7 @@ export class PostgresNotificationRepository {
     assertValidDate(availableAt, 'availableAt');
     await this.database
       .updateTable('notification_outbox')
-      .set({ available_at: availableAt, locked_at: null })
+      .set({ available_at: generatedTimestamp(availableAt), locked_at: null })
       .where('id', '=', outboxId)
       .execute();
   }
@@ -368,7 +375,7 @@ export class PostgresNotificationRepository {
       if (input.retryAt !== null) {
         await transaction
           .updateTable('notification_outbox')
-          .set({ available_at: input.retryAt, locked_at: null })
+          .set({ available_at: generatedTimestamp(input.retryAt), locked_at: null })
           .where('id', '=', input.outboxId)
           .execute();
       }
