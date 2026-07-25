@@ -1,9 +1,9 @@
 import type { Platform } from '@zombio/contracts';
-import {
+import type {
   LocationIngestionService,
-  type LocationClock,
-  type LocationSource,
-  type RawLocationSample,
+  LocationClock,
+  LocationSource,
+  RawLocationSample,
 } from '@zombio/location';
 
 export type AuthenticatedLocationPrincipal =

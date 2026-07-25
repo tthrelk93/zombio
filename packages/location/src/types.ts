@@ -24,7 +24,11 @@ export interface RawLocationSample {
 export interface TransientLocationStore {
   put(sample: RawLocationSample, ttlMs: number): Promise<void>;
   getCurrent(roundId: string, playerId: string): Promise<RawLocationSample | null>;
-  getRecent(roundId: string, playerId: string, limit: number): Promise<readonly RawLocationSample[]>;
+  getRecent(
+    roundId: string,
+    playerId: string,
+    limit: number,
+  ): Promise<readonly RawLocationSample[]>;
   deletePlayer(playerId: string): Promise<void>;
 }
 
