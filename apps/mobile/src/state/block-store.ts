@@ -30,4 +30,3 @@ export class BlockStore {
     await AsyncStorage.setItem(BLOCKED_PLAYERS_KEY, JSON.stringify([...blocked]));
   }
 }
-

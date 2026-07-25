@@ -79,4 +79,3 @@ export class SessionStore {
     await SecureStore.deleteItemAsync(`${RESUME_TOKEN_PREFIX}${roundId}`);
   }
 }
-

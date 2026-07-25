@@ -77,4 +77,3 @@ export function publicErrorMessage(value: unknown): string {
   }
   return 'Something went wrong. Try again.';
 }
-
