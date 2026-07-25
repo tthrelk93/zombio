@@ -1,10 +1,6 @@
 import { GAME_RULES } from '@zombio/contracts';
 
-import {
-  INITIAL_ZOMBIE_ALGORITHM,
-  type ParticipantSnapshot,
-  type RoundSnapshot,
-} from './types';
+import { INITIAL_ZOMBIE_ALGORITHM, type ParticipantSnapshot, type RoundSnapshot } from './types';
 
 export { GAME_RULES, INITIAL_ZOMBIE_ALGORITHM };
 
@@ -12,7 +8,10 @@ function compareStableParticipant(
   left: Pick<ParticipantSnapshot, 'participantId' | 'playerId'>,
   right: Pick<ParticipantSnapshot, 'participantId' | 'playerId'>,
 ): number {
-  return left.playerId.localeCompare(right.playerId) || left.participantId.localeCompare(right.participantId);
+  return (
+    left.playerId.localeCompare(right.playerId) ||
+    left.participantId.localeCompare(right.participantId)
+  );
 }
 
 function seededFraction(seed: number): number {

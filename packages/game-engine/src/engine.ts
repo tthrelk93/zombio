@@ -34,7 +34,9 @@ interface EventAccumulator {
 }
 
 function participantById(state: RoundSnapshot, participantId: string): ParticipantSnapshot | null {
-  return state.participants.find((participant) => participant.participantId === participantId) ?? null;
+  return (
+    state.participants.find((participant) => participant.participantId === participantId) ?? null
+  );
 }
 
 function infectionById(state: RoundSnapshot, attemptId: string): InfectionAttemptSnapshot | null {
@@ -56,7 +58,11 @@ function appendEvent(
   accumulator.events.push(completeEvent);
 }
 
-function appendConclusionIfNeeded(accumulator: EventAccumulator, commandId: string, at: number): void {
+function appendConclusionIfNeeded(
+  accumulator: EventAccumulator,
+  commandId: string,
+  at: number,
+): void {
   if (accumulator.state.status !== 'active' || activeSurvivorCount(accumulator.state) !== 0) {
     return;
   }
@@ -124,7 +130,11 @@ function nextDueTransition(state: RoundSnapshot, through: number): DueTransition
   return due[0] ?? null;
 }
 
-function settleDueTransitions(accumulator: EventAccumulator, commandId: string, through: number): void {
+function settleDueTransitions(
+  accumulator: EventAccumulator,
+  commandId: string,
+  through: number,
+): void {
   while (accumulator.state.status === 'active') {
     const due = nextDueTransition(accumulator.state, through);
     if (due === null) {
