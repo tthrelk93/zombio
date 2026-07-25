@@ -34,13 +34,13 @@ const PRINCIPAL: SessionPrincipal = {
 
 function roundStore(): RoundStore {
   return {
-    createRoundInvite: vi.fn(async () => ({ kind: 'created' })),
+    createRoundInvite: vi.fn(async () => ({ kind: 'created' as const })),
     getRoundState: vi.fn(async () => null),
-    joinRound: vi.fn(async () => ({ kind: 'joined', participant: PARTICIPANT })),
+    joinRound: vi.fn(async () => ({ kind: 'joined' as const, participant: PARTICIPANT })),
     listRounds: vi.fn(async () => ({ page: { nextCursor: null }, rounds: [] })),
     startScheduledRound: vi.fn(async () => ({
       eligibleParticipantCount: 1,
-      kind: 'canceled',
+      kind: 'canceled' as const,
       roundId: ROUND_ID,
     })),
   };
