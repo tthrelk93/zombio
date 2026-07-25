@@ -36,8 +36,7 @@ export interface ConsumedProximityCapability {
 }
 
 export type ProximityCapabilityConsumption =
-  | ConsumedProximityCapability
-  | { readonly rateLimited: true };
+  ConsumedProximityCapability | { readonly rateLimited: true };
 
 export interface ProximityEvidencePort {
   recordCapability(capability: StoredProximityCapability): Promise<void>;
@@ -79,7 +78,9 @@ export interface InfectionAttemptAuthorization {
 
 export class ProximityAuthorizationError extends Error {
   constructor(readonly code: 'RATE_LIMITED' | 'TARGET_NOT_NEARBY') {
-    super(code === 'RATE_LIMITED' ? 'Action is temporarily rate limited' : 'Proximity is not verified');
+    super(
+      code === 'RATE_LIMITED' ? 'Action is temporarily rate limited' : 'Proximity is not verified',
+    );
     this.name = 'ProximityAuthorizationError';
   }
 }

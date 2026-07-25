@@ -5,11 +5,7 @@ import type { Kysely, Transaction } from 'kysely';
 import type { Database } from '../schema';
 
 export type IncidentCategory =
-  | 'harassment'
-  | 'unsafe_behavior'
-  | 'cheating'
-  | 'inappropriate_name'
-  | 'other';
+  'harassment' | 'unsafe_behavior' | 'cheating' | 'inappropriate_name' | 'other';
 
 export interface StoredProximityCapability {
   readonly evidenceId: string;
@@ -31,8 +27,7 @@ export interface ConsumedProximityCapability {
 }
 
 export type ProximityCapabilityConsumption =
-  | ConsumedProximityCapability
-  | { readonly rateLimited: true };
+  ConsumedProximityCapability | { readonly rateLimited: true };
 
 export interface IncidentReportRecord {
   readonly reportId: string;
@@ -71,12 +66,7 @@ function incidentRequestHash(input: {
 }): Uint8Array {
   return createHash('sha256')
     .update(
-      JSON.stringify([
-        input.reportedPlayerId,
-        input.roundId,
-        input.category,
-        input.description,
-      ]),
+      JSON.stringify([input.reportedPlayerId, input.roundId, input.category, input.description]),
       'utf8',
     )
     .digest();
@@ -233,8 +223,6 @@ export class ProximitySafetyRepository {
           category: input.category,
           description: input.description,
           status: 'open',
-          created_at: input.receivedAt,
-          updated_at: input.receivedAt,
           resolved_at: null,
         })
         .execute();
@@ -275,13 +263,13 @@ export class ProximitySafetyRepository {
     return this.database.transaction().execute(async (transaction) => {
       const existing = await transaction
         .selectFrom('security_audits')
-        .select(['id', 'occurred_at'])
+        .select('id')
         .where('action', '=', 'safety.block')
         .where('actor_id', '=', input.reporterPlayerId)
         .where('subject_id', '=', input.blockedPlayerId)
         .executeTakeFirst();
       if (existing !== undefined) {
-        return { blockId: existing.id, effectiveAt: existing.occurred_at, created: false };
+        return { blockId: existing.id, effectiveAt: input.effectiveAt, created: false };
       }
       const blockId = randomUUID();
       await this.recordAudit(transaction, {
@@ -375,7 +363,6 @@ export class ProximitySafetyRepository {
           admin_account_id: input.adminAccountId,
           action: input.action,
           reason: input.reason,
-          created_at: input.occurredAt,
         })
         .execute();
       await this.recordAudit(transaction, {
@@ -413,7 +400,6 @@ export class ProximitySafetyRepository {
       .insertInto('security_audits')
       .values({
         id: audit.id,
-        occurred_at: audit.occurredAt,
         actor_type: audit.actorType,
         actor_id: audit.actorId,
         action: audit.action,

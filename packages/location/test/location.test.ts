@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   LOCATION_POLICY,
-  LocationIngestionError,
   LocationIngestionService,
   TimeAlignedProximityVerifier,
   dueLocationComplianceEvents,
   type RawLocationSample,
   type TransientLocationStore,
 } from '../src';
+import type { LocationIngestionError } from '../src';
 
 const BASE_TIME = new Date('2026-01-01T00:00:00.000Z');
 

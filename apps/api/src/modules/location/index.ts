@@ -7,10 +7,7 @@ export {
   type LocationSubmissionBody,
   type LocationSubmissionReceipt,
 } from './authenticated-ingestion';
-export {
-  LocationComplianceService,
-  type LocationComplianceSignalSink,
-} from './compliance-service';
+export { LocationComplianceService, type LocationComplianceSignalSink } from './compliance-service';
 export {
   ProximityApplicationService,
   ProximityAuthorizationError,
