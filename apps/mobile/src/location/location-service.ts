@@ -181,25 +181,27 @@ export class LocationController {
     ]);
 
     if (!(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME))) {
-      await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
+      const taskOptions: Location.LocationTaskOptions = {
         accuracy: Location.Accuracy.High,
         activityType: Location.ActivityType.Other,
         deferredUpdatesDistance: 0,
         deferredUpdatesInterval: LOCATION_BATCH_INTERVAL_MS,
         distanceInterval: 0,
-        foregroundService:
-          Platform.OS === 'android'
-            ? {
+        pausesUpdatesAutomatically: false,
+        showsBackgroundLocationIndicator: true,
+        timeInterval: LOCATION_SAMPLE_INTERVAL_MS,
+        ...(Platform.OS === 'android'
+          ? {
+              foregroundService: {
                 killServiceOnDestroy: true,
                 notificationBody: 'Location is used only while you participate in an active round.',
                 notificationColor: '#9DF79C',
                 notificationTitle: 'ZombIO round active',
-              }
-            : undefined,
-        pausesUpdatesAutomatically: false,
-        showsBackgroundLocationIndicator: true,
-        timeInterval: LOCATION_SAMPLE_INTERVAL_MS,
-      });
+              },
+            }
+          : {}),
+      };
+      await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, taskOptions);
     }
     return permission;
   }

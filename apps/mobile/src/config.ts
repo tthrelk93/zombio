@@ -26,4 +26,3 @@ export function resolveWebSocketUrl(baseUrl = configuredApiUrl()): string {
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   return url.toString();
 }
-
