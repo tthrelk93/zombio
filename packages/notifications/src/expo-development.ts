@@ -118,23 +118,14 @@ export class ExpoDevelopmentNotificationProvider implements ReceiptAwareNotifica
     try {
       receipts = await this.client.getPushNotificationReceiptsAsync([...providerMessageIds]);
     } catch {
-      return new Map(
-        providerMessageIds.map((providerMessageId) => [
-          providerMessageId,
-          { status: 'failed', providerErrorCode: 'TransportError', retryable: true } as const,
-        ]),
-      );
+      return new Map();
     }
 
     const results = new Map<string, PushReceiptResult>();
     for (const providerMessageId of providerMessageIds) {
       const receipt = receipts[providerMessageId];
       if (receipt === undefined) {
-        results.set(providerMessageId, {
-          status: 'failed',
-          providerErrorCode: 'ReceiptNotFound',
-          retryable: true,
-        });
+        continue;
       } else if (receipt.status === 'ok') {
         results.set(providerMessageId, {
           status: 'delivered',

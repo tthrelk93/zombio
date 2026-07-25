@@ -45,13 +45,12 @@ describe('push payload privacy policy', () => {
   it('projects provider data down to opaque identifiers', () => {
     const parsed = parsePrivacySafePushPayload(infectionPayload());
     expect(toPrivacySafeProviderData(parsed)).toEqual({
-      version: 1,
-      type: 'infection.started',
       notificationId,
       roundId,
       infectionAttemptId,
     });
     expect(toPrivacySafeProviderData(parsed)).not.toHaveProperty('reversalDeadline');
+    expect(toPrivacySafeProviderData(parsed)).not.toHaveProperty('type');
   });
 
   it.each([
@@ -109,6 +108,16 @@ describe('notification providers', () => {
     expect(sent?.data).not.toHaveProperty('reversalDeadline');
     const receipts = await provider.getReceipts(['ticket-1']);
     expect(receipts.get('ticket-1')).toMatchObject({ status: 'delivered' });
+  });
+
+  it('leaves missing Expo receipts pending for a later poll', async () => {
+    const client = {
+      sendPushNotificationsAsync: vi.fn(),
+      getPushNotificationReceiptsAsync: vi.fn().mockResolvedValue({}),
+    } as unknown as ExpoPushClient;
+    const provider = new ExpoDevelopmentNotificationProvider({ client });
+    const receipts = await provider.getReceipts(['not-ready']);
+    expect(receipts.has('not-ready')).toBe(false);
   });
 
   it('classifies invalid Expo tokens as permanent discards', async () => {
