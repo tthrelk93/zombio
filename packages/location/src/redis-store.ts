@@ -81,7 +81,11 @@ function decode(value: string | null): RawLocationSample[] {
   }
   try {
     const parsed = JSON.parse(value) as unknown;
-    if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as RedisEnvelope).samples)) {
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      !Array.isArray((parsed as RedisEnvelope).samples)
+    ) {
       return [];
     }
     return (parsed as RedisEnvelope).samples
@@ -140,7 +144,10 @@ export class RedisTransientLocationStore implements TransientLocationStore {
     }
     const suffix = `:${keyPart(playerId)}`;
     const keys: string[] = [];
-    for await (const result of this.client.scanIterator({ MATCH: `${this.prefix}:*${suffix}`, COUNT: 100 })) {
+    for await (const result of this.client.scanIterator({
+      MATCH: `${this.prefix}:*${suffix}`,
+      COUNT: 100,
+    })) {
       if (typeof result === 'string') {
         keys.push(result);
       } else {

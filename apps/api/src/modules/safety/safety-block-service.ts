@@ -1,8 +1,4 @@
-import type {
-  ProximitySafetyRepositoryPort,
-  SafetyClock,
-  SafetyForfeitSignalSink,
-} from './ports';
+import type { ProximitySafetyRepositoryPort, SafetyClock, SafetyForfeitSignalSink } from './ports';
 import type { AuthenticatedPlayer } from './incident-report-service';
 import { SafetyRequestError } from './incident-report-service';
 
