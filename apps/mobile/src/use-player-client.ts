@@ -3,12 +3,7 @@ import type { PushPayload } from '@zombio/contracts';
 import { AppState, Linking } from 'react-native';
 import { useEffect, useRef, useState } from 'react';
 
-import {
-  ApiClient,
-  type Account,
-  type RoundList,
-  type RoundState,
-} from './api';
+import { ApiClient, type Account, type RoundList, type RoundState } from './api';
 import { SessionStore } from './auth/session-store';
 import { PlayerClientError, publicErrorMessage } from './errors';
 import { createIdempotencyKey } from './ids';
@@ -16,22 +11,14 @@ import { LocationController } from './location/location-service';
 import { observePushPayloads, registerPushDevice } from './notifications';
 import { RoundSocket } from './realtime/round-socket';
 import { BlockStore } from './state/block-store';
-import {
-  EMPTY_LIVE_ROUND,
-  parseInviteRoundId,
-  type LiveRound,
-} from './state/game-state';
+import { EMPTY_LIVE_ROUND, parseInviteRoundId, type LiveRound } from './state/game-state';
 
 const CONSENT_KEY = 'zombio.location-consent.v1';
 
 export type ConnectionState = 'connected' | 'connecting' | 'offline' | 'recovering';
 export type RoundSummary = RoundList['rounds'][number];
 export type ReportCategory =
-  | 'cheating'
-  | 'harassment'
-  | 'inappropriate_name'
-  | 'other'
-  | 'unsafe_behavior';
+  'cheating' | 'harassment' | 'inappropriate_name' | 'other' | 'unsafe_behavior';
 
 export interface RegistrationInput {
   readonly displayName: string;
@@ -315,7 +302,8 @@ export function usePlayerClient(): PlayerClientModel {
   const reverseInfection = async (): Promise<void> => {
     await run(async () => {
       const roundId = liveRound.roundState?.round.id;
-      const attemptId = liveRound.infection?.attemptId ?? liveRound.roundState?.self?.infectionAttemptId;
+      const attemptId =
+        liveRound.infection?.attemptId ?? liveRound.roundState?.self?.infectionAttemptId;
       if (!roundId || !attemptId) {
         throw new PlayerClientError('That action is not available now.', { code: 'UNKNOWN' });
       }
@@ -350,7 +338,9 @@ export function usePlayerClient(): PlayerClientModel {
   const enableLocationConsent = async (): Promise<void> => {
     await AsyncStorage.setItem(CONSENT_KEY, 'accepted');
     setLocationConsent(true);
-    setNotice('Location consent accepted. Permission is requested only when you join an active round.');
+    setNotice(
+      'Location consent accepted. Permission is requested only when you join an active round.',
+    );
   };
 
   const reportAndBlock = async (
