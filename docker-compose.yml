@@ -1,0 +1,45 @@
+name: zombio
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-zombio}
+      POSTGRES_USER: ${POSTGRES_USER:-zombio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zombio-local-only}
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:8-alpine
+    command: ['redis-server', '--appendonly', 'no', '--save', '']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  local-tls:
+    image: caddy:2.10-alpine
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    ports:
+      - '${PUBLIC_HTTPS_PORT:-8443}:443'
+    volumes:
+      - ./infra/tls/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:
