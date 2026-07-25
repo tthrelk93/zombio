@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type {
-  IncidentCategory,
-  ProximitySafetyRepositoryPort,
-  SafetyClock,
-} from './ports';
+import type { IncidentCategory, ProximitySafetyRepositoryPort, SafetyClock } from './ports';
 
 export interface AuthenticatedPlayer {
   readonly accountId: string;

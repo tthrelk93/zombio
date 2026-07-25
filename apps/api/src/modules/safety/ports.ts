@@ -1,9 +1,5 @@
 export type IncidentCategory =
-  | 'harassment'
-  | 'unsafe_behavior'
-  | 'cheating'
-  | 'inappropriate_name'
-  | 'other';
+  'harassment' | 'unsafe_behavior' | 'cheating' | 'inappropriate_name' | 'other';
 
 export interface IncidentReportRecord {
   readonly reportId: string;
