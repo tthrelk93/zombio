@@ -45,8 +45,6 @@ export class LocationComplianceService {
         });
       }
     }
-    return events.map((event) =>
-      event.type === 'location_forfeit' ? 'forfeit' : event.stage,
-    );
+    return events.map((event) => (event.type === 'location_forfeit' ? 'forfeit' : event.stage));
   }
 }

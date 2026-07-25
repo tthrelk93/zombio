@@ -90,7 +90,9 @@ export class LocationIngestionService {
         return {
           accepted: true,
           sequence: sample.sequence,
-          transientExpiresAt: new Date(previous.receivedAt.getTime() + LOCATION_POLICY.transientTtlMs),
+          transientExpiresAt: new Date(
+            previous.receivedAt.getTime() + LOCATION_POLICY.transientTtlMs,
+          ),
           replayed: true,
         };
       }

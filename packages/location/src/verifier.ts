@@ -169,6 +169,11 @@ export class TimeAlignedProximityVerifier implements ProximityVerifier {
       pairs.map((pair) => greatCircleDistanceMeters(pair.attacker, pair.target)),
     );
     const verified = medianDistance <= LOCATION_POLICY.proximityThresholdMeters;
-    return decision(verified, verified ? 'within_threshold' : 'outside_threshold', allSamples, evaluatedAt);
+    return decision(
+      verified,
+      verified ? 'within_threshold' : 'outside_threshold',
+      allSamples,
+      evaluatedAt,
+    );
   }
 }
