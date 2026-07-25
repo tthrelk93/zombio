@@ -41,7 +41,8 @@ describe('deterministic model sequences', () => {
         commandCounter += 1;
         const commandId = `command-${commandCounter}`;
         const activeZombies = state.participants.filter(
-          (participant) => participant.state === 'zombie_active' && participant.forfeitedAt === null,
+          (participant) =>
+            participant.state === 'zombie_active' && participant.forfeitedAt === null,
         );
         const survivors = state.participants.filter(
           (participant) => participant.state === 'survivor' && participant.forfeitedAt === null,

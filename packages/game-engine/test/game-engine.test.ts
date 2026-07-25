@@ -32,14 +32,21 @@ function apply(
   return transition.state;
 }
 
-function startRound(count = 3, seed = 42): {
+function startRound(
+  count = 3,
+  seed = 42,
+): {
   initial: RoundSnapshot;
   state: RoundSnapshot;
   history: GameEvent[];
 } {
   const initial = createRound({ roundId: 'round-1', participants: participantSeeds(count) });
   const history: GameEvent[] = [];
-  const state = apply(initial, { type: 'round.start', commandId: 'start', at: START_AT, seed }, history);
+  const state = apply(
+    initial,
+    { type: 'round.start', commandId: 'start', at: START_AT, seed },
+    history,
+  );
   return { initial, state, history };
 }
 
@@ -61,8 +68,12 @@ describe('round start and deterministic replay', () => {
     const { initial, state, history } = startRound(5, 97);
     expect(state.status).toBe('active');
     expect(state.selectionSeed).toBe(97);
-    expect(state.participants.filter(({ state: role }) => role === 'zombie_active')).toHaveLength(1);
-    expect(state.participants.find(({ isInitialZombie }) => isInitialZombie)?.incubationEndsAt).toBeNull();
+    expect(state.participants.filter(({ state: role }) => role === 'zombie_active')).toHaveLength(
+      1,
+    );
+    expect(
+      state.participants.find(({ isInitialZombie }) => isInitialZombie)?.incubationEndsAt,
+    ).toBeNull();
     expect(replayRound(initial, history)).toEqual(state);
   });
 

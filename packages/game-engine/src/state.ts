@@ -17,31 +17,33 @@ export function createRound(input: CreateRoundInput): RoundSnapshot {
   assertIdentifier(input.roundId, 'Round ID');
   const participantIds = new Set<string>();
   const playerIds = new Set<string>();
-  const participants = input.participants.map(({ participantId, playerId }): ParticipantSnapshot => {
-    assertIdentifier(participantId, 'Participant ID');
-    assertIdentifier(playerId, 'Player ID');
-    if (participantIds.has(participantId)) {
-      throw new TypeError(`Duplicate participant ID: ${participantId}`);
-    }
-    if (playerIds.has(playerId)) {
-      throw new TypeError(`Duplicate player ID: ${playerId}`);
-    }
-    participantIds.add(participantId);
-    playerIds.add(playerId);
-    return {
-      participantId,
-      playerId,
-      state: 'survivor',
-      isInitialZombie: false,
-      infectedAt: null,
-      immunityEndsAt: null,
-      incubationEndsAt: null,
-      pendingInfectionAttemptId: null,
-      conversionSequence: null,
-      forfeitedAt: null,
-      forfeitReason: null,
-    };
-  });
+  const participants = input.participants.map(
+    ({ participantId, playerId }): ParticipantSnapshot => {
+      assertIdentifier(participantId, 'Participant ID');
+      assertIdentifier(playerId, 'Player ID');
+      if (participantIds.has(participantId)) {
+        throw new TypeError(`Duplicate participant ID: ${participantId}`);
+      }
+      if (playerIds.has(playerId)) {
+        throw new TypeError(`Duplicate player ID: ${playerId}`);
+      }
+      participantIds.add(participantId);
+      playerIds.add(playerId);
+      return {
+        participantId,
+        playerId,
+        state: 'survivor',
+        isInitialZombie: false,
+        infectedAt: null,
+        immunityEndsAt: null,
+        incubationEndsAt: null,
+        pendingInfectionAttemptId: null,
+        conversionSequence: null,
+        forfeitedAt: null,
+        forfeitReason: null,
+      };
+    },
+  );
 
   const state: RoundSnapshot = {
     id: input.roundId,
@@ -85,7 +87,9 @@ export function assertRoundInvariants(state: RoundSnapshot): void {
     infectionIds.add(infection.id);
     if (infection.status === 'pending') {
       if (pendingTargets.has(infection.targetParticipantId)) {
-        throw new Error(`Participant has multiple pending infections: ${infection.targetParticipantId}`);
+        throw new Error(
+          `Participant has multiple pending infections: ${infection.targetParticipantId}`,
+        );
       }
       pendingTargets.add(infection.targetParticipantId);
     }
@@ -106,16 +110,24 @@ export function assertRoundInvariants(state: RoundSnapshot): void {
         participant.pendingInfectionAttemptId === null ||
         !pendingTargets.has(participant.participantId)
       ) {
-        throw new Error(`Pending participant lacks a pending infection: ${participant.participantId}`);
+        throw new Error(
+          `Pending participant lacks a pending infection: ${participant.participantId}`,
+        );
       }
     } else if (participant.pendingInfectionAttemptId !== null) {
-      throw new Error(`Non-pending participant references an infection: ${participant.participantId}`);
+      throw new Error(
+        `Non-pending participant references an infection: ${participant.participantId}`,
+      );
     }
     if (isZombie(participant.state) !== (participant.infectedAt !== null)) {
-      throw new Error(`Participant infection timestamp conflicts with state: ${participant.participantId}`);
+      throw new Error(
+        `Participant infection timestamp conflicts with state: ${participant.participantId}`,
+      );
     }
     if ((participant.state === 'zombie_incubating') !== (participant.incubationEndsAt !== null)) {
-      throw new Error(`Participant incubation deadline conflicts with state: ${participant.participantId}`);
+      throw new Error(
+        `Participant incubation deadline conflicts with state: ${participant.participantId}`,
+      );
     }
     if (participant.isInitialZombie && participant.conversionSequence !== null) {
       throw new Error('Initial zombie cannot have a survivor conversion sequence');
@@ -133,7 +145,11 @@ export function assertRoundInvariants(state: RoundSnapshot): void {
       throw new Error('Scheduled round cannot contain gameplay transitions');
     }
   } else if (state.status === 'active' || state.status === 'completed') {
-    if (initialZombieCount !== 1 || state.initialZombieParticipantId === null || state.startedAt === null) {
+    if (
+      initialZombieCount !== 1 ||
+      state.initialZombieParticipantId === null ||
+      state.startedAt === null
+    ) {
       throw new Error('Started round must contain exactly one initial zombie');
     }
   }

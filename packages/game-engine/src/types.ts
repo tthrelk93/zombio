@@ -20,12 +20,7 @@ export type CommandRejectionReason =
   | 'participant_already_forfeited';
 
 export type ForfeitReason =
-  | 'location_timeout'
-  | 'safety_block'
-  | 'account_deletion'
-  | 'admin'
-  | 'voluntary'
-  | 'other';
+  'location_timeout' | 'safety_block' | 'account_deletion' | 'admin' | 'voluntary' | 'other';
 
 export interface ParticipantSeed {
   readonly participantId: string;
