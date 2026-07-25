@@ -41,8 +41,6 @@ export interface NotificationQueue {
 
 export type PrivacySafeProviderData = Readonly<
   {
-    version: 1;
-    type: PushPayload['type'];
     notificationId: string;
     roundId: string;
   } & Partial<{ infectionAttemptId: string }>
