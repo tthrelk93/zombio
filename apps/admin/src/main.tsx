@@ -1,9 +1,17 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
-function AdminShell() {
-  return <main>ZombIO operations console shell</main>;
-}
+import { AdminApiClient } from './api';
+import { App } from './App';
+import './styles.css';
+
+const api = new AdminApiClient({
+  baseUrl: import.meta.env.VITE_API_BASE_URL ?? '',
+  developmentGate: {
+    viteDevelopmentMode: import.meta.env.DEV,
+    toolsFlag: import.meta.env.VITE_ZOMBIO_DEVELOPMENT_TOOLS,
+  },
+});
 
 const rootElement = document.getElementById('root');
 if (rootElement === null) {
@@ -12,6 +20,6 @@ if (rootElement === null) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <AdminShell />
+    <App api={api} />
   </StrictMode>,
 );
