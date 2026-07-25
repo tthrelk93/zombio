@@ -24,4 +24,3 @@ export function createIdempotencyKey(scope: string): string {
 export function createRequestId(scope: string): string {
   return `${scope}-${Date.now()}-${randomHex(12)}`;
 }
-

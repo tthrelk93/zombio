@@ -81,4 +81,3 @@ export function observePushPayloads(onPayload: (payload: PushPayload) => void): 
     responded.remove();
   };
 }
-

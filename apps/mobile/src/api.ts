@@ -209,10 +209,14 @@ export class ApiClient {
   }
 
   joinRound(roundId: string, input: unknown): Promise<Participant> {
-    return this.request(`/api/v1/rounds/${encodeURIComponent(roundId)}/participants`, ParticipantSchema, {
-      body: JoinRoundRequestSchema.parse(input),
-      method: 'POST',
-    });
+    return this.request(
+      `/api/v1/rounds/${encodeURIComponent(roundId)}/participants`,
+      ParticipantSchema,
+      {
+        body: JoinRoundRequestSchema.parse(input),
+        method: 'POST',
+      },
+    );
   }
 
   listNearbyTargets(roundId: string): Promise<ReturnType<(typeof NearbyTargetsSchema)['parse']>> {
@@ -260,10 +264,14 @@ export class ApiClient {
 
   registerDevice(input: unknown): Promise<ReturnType<(typeof DeviceRegistrationSchema)['parse']>> {
     const body = DeviceRegistrationRequestSchema.parse(input);
-    return this.request(`/api/v1/devices/${encodeURIComponent(body.deviceId)}`, DeviceRegistrationSchema, {
-      body,
-      method: 'PUT',
-    });
+    return this.request(
+      `/api/v1/devices/${encodeURIComponent(body.deviceId)}`,
+      DeviceRegistrationSchema,
+      {
+        body,
+        method: 'PUT',
+      },
+    );
   }
 
   reportPlayer(input: unknown): Promise<ReturnType<(typeof AbuseReportReceiptSchema)['parse']>> {

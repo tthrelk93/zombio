@@ -53,7 +53,11 @@ function PlayerApp() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <AppHeader accountName={client.account.displayName} />
-      <MessageBar error={client.errorMessage} notice={client.notice} onDismiss={client.clearMessages} />
+      <MessageBar
+        error={client.errorMessage}
+        notice={client.notice}
+        onDismiss={client.clearMessages}
+      />
       {page === 'home' ? <HomeScreen client={client} openPage={setPage} /> : null}
       {page === 'round' ? <RoundScreen client={client} openPage={setPage} /> : null}
       {page === 'safety' ? <SafetyScreen client={client} openPage={setPage} /> : null}
@@ -117,12 +121,16 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
         <Text style={styles.heroMark}>ZombIO</Text>
         <Text style={styles.heroTitle}>Move carefully. Play privately.</Text>
         <Text style={styles.heroBody}>
-          Nearby gameplay is decided by the server. The app never shows a player map, exact distance,
-          direction, identity, or nearby count.
+          Nearby gameplay is decided by the server. The app never shows a player map, exact
+          distance, direction, identity, or nearby count.
         </Text>
         <View style={styles.segmented}>
           <Segment selected={mode === 'login'} title="Sign in" onPress={() => setMode('login')} />
-          <Segment selected={mode === 'register'} title="Create account" onPress={() => setMode('register')} />
+          <Segment
+            selected={mode === 'register'}
+            title="Create account"
+            onPress={() => setMode('register')}
+          />
         </View>
         {mode === 'register' ? (
           <Field
@@ -146,10 +154,8 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
           secureTextEntry
           value={password}
         />
-        {mode === 'register' ? (
-          <Disclosure accepted={consent} onChange={setConsent} />
-        ) : null}
-        {formError ?? client.errorMessage ? (
+        {mode === 'register' ? <Disclosure accepted={consent} onChange={setConsent} /> : null}
+        {(formError ?? client.errorMessage) ? (
           <Text accessibilityRole="alert" style={styles.errorText}>
             {formError ?? client.errorMessage}
           </Text>
@@ -198,8 +204,8 @@ function HomeScreen({
       <Text style={styles.eyebrow}>PLAYER HOME</Text>
       <Text style={styles.screenTitle}>Rounds</Text>
       <Text style={styles.screenIntro}>
-        Joining an active round starts privacy-limited location collection after device permission is
-        granted.
+        Joining an active round starts privacy-limited location collection after device permission
+        is granted.
       </Text>
 
       {!client.pushEnabled ? (
@@ -259,7 +265,11 @@ function HomeScreen({
             />
             {!round.endedAt && round.status !== 'completed' ? (
               <>
-                <Disclosure accepted={disclosureAccepted} compact onChange={setDisclosureAccepted} />
+                <Disclosure
+                  accepted={disclosureAccepted}
+                  compact
+                  onChange={setDisclosureAccepted}
+                />
                 <ActionButton
                   disabled={!disclosureAccepted}
                   label={round.status === 'active' ? 'Join & start location' : 'Join round'}
@@ -323,8 +333,8 @@ function RoundScreen({
         <View accessibilityRole="alert" style={styles.warningCard} testID="proximity-warning">
           <Text style={styles.warningTitle}>Potential threat nearby</Text>
           <Text style={styles.warningBody}>
-            Stay aware and move only when it is safe. ZombIO does not reveal who, where, how far, or how
-            many players triggered this warning.
+            Stay aware and move only when it is safe. ZombIO does not reveal who, where, how far, or
+            how many players triggered this warning.
           </Text>
         </View>
       ) : null}
@@ -339,11 +349,12 @@ function RoundScreen({
       <Card>
         <Text style={styles.cardTitle}>Location boundary</Text>
         <Text style={styles.cardBody}>
-          While this active-round task is permitted, the app collects three samples over 10 seconds and
-          sends them in sequence. Raw positions are transient and never shown here.
+          While this active-round task is permitted, the app collects three samples over 10 seconds
+          and sends them in sequence. Raw positions are transient and never shown here.
         </Text>
         <Text style={styles.cardMeta}>
-          Tracking stops on round end, forfeit, block, logout, account deletion, or consent withdrawal.
+          Tracking stops on round end, forfeit, block, logout, account deletion, or consent
+          withdrawal.
         </Text>
       </Card>
 
@@ -380,15 +391,10 @@ function SafetyScreen({
       <Text style={styles.eyebrow}>SAFETY</Text>
       <Text style={styles.screenTitle}>Report or block</Text>
       <Text style={styles.screenIntro}>
-        Use a player ID you already received from their profile or support. Nearby alerts never reveal a
-        player identity.
+        Use a player ID you already received from their profile or support. Nearby alerts never
+        reveal a player identity.
       </Text>
-      <Field
-        autoCapitalize="none"
-        label="Player ID"
-        onChangeText={setPlayerId}
-        value={playerId}
-      />
+      <Field autoCapitalize="none" label="Player ID" onChangeText={setPlayerId} value={playerId} />
       <Text style={styles.fieldLabel}>Category</Text>
       <View style={styles.chipRow}>
         {categories.map((item) => (
@@ -417,7 +423,9 @@ function SafetyScreen({
       <View style={styles.switchRow}>
         <View style={styles.flexOne}>
           <Text style={styles.switchTitle}>Block on this device</Text>
-          <Text style={styles.switchBody}>Blocking also stops current-round location tracking.</Text>
+          <Text style={styles.switchBody}>
+            Blocking also stops current-round location tracking.
+          </Text>
         </View>
         <Switch onValueChange={setBlock} value={block} />
       </View>
@@ -451,8 +459,8 @@ function AccountScreen({
       <Card>
         <Text style={styles.cardTitle}>Location consent</Text>
         <Text style={styles.cardBody}>
-          Consent is currently {client.locationConsent ? 'accepted' : 'withdrawn'}. Permission is still
-          requested progressively on the device.
+          Consent is currently {client.locationConsent ? 'accepted' : 'withdrawn'}. Permission is
+          still requested progressively on the device.
         </Text>
         {client.locationConsent ? (
           <DangerButton
@@ -460,7 +468,10 @@ function AccountScreen({
             onPress={() => void client.withdrawLocationConsent()}
           />
         ) : (
-          <ActionButton label="Accept location disclosure" onPress={() => void client.enableLocationConsent()} />
+          <ActionButton
+            label="Accept location disclosure"
+            onPress={() => void client.enableLocationConsent()}
+          />
         )}
       </Card>
 
@@ -507,11 +518,16 @@ function Disclosure({
       <View style={styles.flexOne}>
         <Text style={styles.disclosureTitle}>Active-round location disclosure</Text>
         <Text style={styles.disclosureBody}>
-          ZombIO uses foreground and background location only while you participate in an active round.
-          It uploads ordered samples for server-side proximity decisions and shows no player map.
+          ZombIO uses foreground and background location only while you participate in an active
+          round. It uploads ordered samples for server-side proximity decisions and shows no player
+          map.
         </Text>
       </View>
-      <Switch accessibilityLabel="Accept location disclosure" onValueChange={onChange} value={accepted} />
+      <Switch
+        accessibilityLabel="Accept location disclosure"
+        onValueChange={onChange}
+        value={accepted}
+      />
     </View>
   );
 }
@@ -568,7 +584,13 @@ function MessageBar({
   );
 }
 
-function Navigation({ current, onChange }: { readonly current: Page; readonly onChange: (page: Page) => void }) {
+function Navigation({
+  current,
+  onChange,
+}: {
+  readonly current: Page;
+  readonly onChange: (page: Page) => void;
+}) {
   const items: readonly { readonly label: string; readonly page: Page }[] = [
     { label: 'Home', page: 'home' },
     { label: 'Round', page: 'round' },
@@ -585,7 +607,9 @@ function Navigation({ current, onChange }: { readonly current: Page; readonly on
           onPress={() => onChange(item.page)}
           style={styles.navItem}
         >
-          <Text style={[styles.navText, current === item.page && styles.navTextActive]}>{item.label}</Text>
+          <Text style={[styles.navText, current === item.page && styles.navTextActive]}>
+            {item.label}
+          </Text>
         </Pressable>
       ))}
     </View>
@@ -676,7 +700,13 @@ function ActionButton({
   );
 }
 
-function SecondaryButton({ label, onPress }: { readonly label: string; readonly onPress: () => void }) {
+function SecondaryButton({
+  label,
+  onPress,
+}: {
+  readonly label: string;
+  readonly onPress: () => void;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -797,7 +827,12 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   countdownLabel: { color: '#718078', fontSize: 10, letterSpacing: 1.2 },
-  countdownValue: { color: '#9DF79C', fontSize: 34, fontVariant: ['tabular-nums'], fontWeight: '800' },
+  countdownValue: {
+    color: '#9DF79C',
+    fontSize: 34,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '800',
+  },
   dangerButton: {
     alignItems: 'center',
     borderColor: '#EF7777',
@@ -858,7 +893,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 13,
   },
-  loading: { alignItems: 'center', backgroundColor: '#08120B', flex: 1, gap: 16, justifyContent: 'center' },
+  loading: {
+    alignItems: 'center',
+    backgroundColor: '#08120B',
+    flex: 1,
+    gap: 16,
+    justifyContent: 'center',
+  },
   messageBar: { marginHorizontal: 14, marginTop: 8, padding: 12 },
   messageError: { backgroundColor: '#4B2525' },
   messageNotice: { backgroundColor: '#174025' },
@@ -893,14 +934,24 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
   },
   secondaryButtonText: { color: '#DDE9E0', fontSize: 15, fontWeight: '700' },
-  sectionRow: { alignItems: 'center', flexDirection: 'row', gap: 12, justifyContent: 'space-between' },
+  sectionRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 12,
+    justifyContent: 'space-between',
+  },
   sectionTitle: { color: '#F4F8F5', fontSize: 19, fontWeight: '700' },
   segment: { alignItems: 'center', borderRadius: 9, flex: 1, paddingVertical: 10 },
   segmentSelected: { backgroundColor: '#30473A' },
   segmentText: { color: '#718078', fontSize: 14, fontWeight: '700' },
   segmentTextSelected: { color: '#F4F8F5' },
   segmented: { backgroundColor: '#101C14', borderRadius: 12, flexDirection: 'row', padding: 4 },
-  statusPill: { backgroundColor: '#24382A', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 6 },
+  statusPill: {
+    backgroundColor: '#24382A',
+    borderRadius: 99,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
   statusPillText: { color: '#A9E5B2', fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
   switchBody: { color: '#819087', fontSize: 12, marginTop: 3 },
   switchRow: { alignItems: 'center', flexDirection: 'row', gap: 12, paddingVertical: 8 },
@@ -908,7 +959,14 @@ const styles = StyleSheet.create({
   textArea: { minHeight: 120, textAlignVertical: 'top' },
   textButton: { color: '#9DF79C', fontSize: 14, fontWeight: '700' },
   warningBody: { color: '#F0D6B5', fontSize: 14, lineHeight: 21 },
-  warningCard: { backgroundColor: '#46301C', borderColor: '#8A5D2E', borderRadius: 16, borderWidth: 1, gap: 6, padding: 16 },
+  warningCard: {
+    backgroundColor: '#46301C',
+    borderColor: '#8A5D2E',
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 6,
+    padding: 16,
+  },
   warningTitle: { color: '#FFD39B', fontSize: 18, fontWeight: '800' },
   wordmark: { color: '#9DF79C', fontSize: 20, fontWeight: '900', letterSpacing: 1.3 },
 });
