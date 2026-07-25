@@ -1,0 +1,131 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { ManualClock } from '@zombio/test-support';
+
+import type { SessionPrincipal } from '../auth/service';
+import {
+  InviteCodeCodec,
+  RoundJoinPolicy,
+  RoundService,
+  type RoundStore,
+} from './service';
+
+const ACCOUNT_ID = '00000001-0000-4000-8000-000000000001';
+const PLAYER_ID = '00000001-0000-4000-8000-000000000002';
+const ROUND_ID = '00000001-0000-4000-8000-000000000003';
+const PARTICIPANT = {
+  immunityEndsAt: null,
+  incubationEndsAt: null,
+  infectionAttemptId: null,
+  joinedAt: '2026-01-01T00:00:00.000Z',
+  playerId: PLAYER_ID,
+  revision: 0,
+  roundId: ROUND_ID,
+  state: 'survivor',
+} as const;
+const PRINCIPAL: SessionPrincipal = {
+  accountId: ACCOUNT_ID,
+  accountStatus: 'active',
+  adultEligible: true,
+  currentConsent: true,
+  playerId: PLAYER_ID,
+  sessionId: '00000001-0000-4000-8000-000000000004',
+};
+
+function roundStore(): RoundStore {
+  return {
+    createRoundInvite: vi.fn(async () => ({ kind: 'created' })),
+    getRoundState: vi.fn(async () => null),
+    joinRound: vi.fn(async () => ({ kind: 'joined', participant: PARTICIPANT })),
+    listRounds: vi.fn(async () => ({ page: { nextCursor: null }, rounds: [] })),
+    startScheduledRound: vi.fn(async () => ({
+      eligibleParticipantCount: 1,
+      kind: 'canceled',
+      roundId: ROUND_ID,
+    })),
+  };
+}
+
+describe('RoundService', () => {
+  it('passes only a digest of the invite code into the join transaction', async () => {
+    const store = roundStore();
+    const service = new RoundService(
+      { clock: new ManualClock(), store },
+      { consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' } },
+    );
+
+    await service.joinRound(
+      ROUND_ID,
+      PRINCIPAL,
+      { idempotencyKey: 'idempotency-key-0001' },
+      'secret-round-invite-code-0001',
+      'join-request',
+    );
+
+    const stored = vi.mocked(store.joinRound).mock.calls[0]?.[0];
+    expect(stored?.inviteCodeHash).toHaveLength(32);
+    expect(Buffer.from(stored?.inviteCodeHash ?? []).toString('utf8')).not.toContain(
+      'secret-round-invite-code-0001',
+    );
+  });
+
+  it('returns a raw invite once while storing only its hash', async () => {
+    const store = roundStore();
+    const codec = new InviteCodeCodec();
+    const service = new RoundService(
+      { clock: new ManualClock(), invites: codec, store },
+      { consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' } },
+    );
+
+    const invite = await service.issueInvite(
+      ROUND_ID,
+      { actorId: ACCOUNT_ID, actorType: 'service' },
+      {
+        expiresAt: new Date('2026-01-02T00:00:00.000Z'),
+        inviteId: '00000001-0000-4000-8000-000000000005',
+        uses: 3,
+      },
+    );
+
+    const stored = vi.mocked(store.createRoundInvite).mock.calls[0]?.[0];
+    expect(stored?.codeHash).toEqual(codec.hash(invite.code));
+    expect(stored).not.toHaveProperty('code');
+  });
+
+  it('surfaces the transactional insufficient-player cancellation', async () => {
+    const store = roundStore();
+    const service = new RoundService(
+      { clock: new ManualClock(), store },
+      { consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' } },
+    );
+
+    await expect(service.startScheduledRound(ROUND_ID, 'start-request')).resolves.toEqual({
+      eligibleParticipantCount: 1,
+      kind: 'canceled',
+      roundId: ROUND_ID,
+    });
+  });
+});
+
+describe('RoundJoinPolicy', () => {
+  it('requires an active adult account, current consent, a scheduled future round, and an invite', () => {
+    const policy = new RoundJoinPolicy();
+    const eligible = {
+      accountStatus: 'active',
+      adultEligible: true,
+      currentConsent: true,
+      inviteValid: true,
+      roundStatus: 'scheduled',
+      startsAt: new Date('2026-01-01T00:01:00.000Z'),
+    } as const;
+    const now = new Date('2026-01-01T00:00:00.000Z');
+
+    expect(policy.evaluate(eligible, now)).toBeNull();
+    expect(policy.evaluate({ ...eligible, adultEligible: false }, now)).toBe(
+      'eligibility-required',
+    );
+    expect(policy.evaluate({ ...eligible, currentConsent: false }, now)).toBe('consent-required');
+    expect(policy.evaluate({ ...eligible, inviteValid: false }, now)).toBe('invite-invalid');
+    expect(policy.evaluate({ ...eligible, startsAt: now }, now)).toBe('not-joinable');
+  });
+});
