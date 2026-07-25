@@ -40,7 +40,10 @@ export const EMPTY_LIVE_ROUND: LiveRound = {
   threatNearby: false,
 };
 
-function roleDescription(state: ParticipantState, live: LiveRound): Omit<EligibilityView, 'canInfect'> {
+function roleDescription(
+  state: ParticipantState,
+  live: LiveRound,
+): Omit<EligibilityView, 'canInfect'> {
   switch (state) {
     case 'survivor':
       return {
@@ -244,4 +247,3 @@ export const CLIENT_GAME_RULES = {
   immunityDurationMs: GAME_RULES.immunityDurationMs,
   reversalWindowMs: GAME_RULES.reversalWindowMs,
 } as const;
-
