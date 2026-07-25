@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 
-import {
-  type AddSimulatedParticipantInput,
+import type {
+  AddSimulatedParticipantInput,
   AdminApiClient,
-  type CreateInviteInput,
-  type MoveSimulatedParticipantInput,
+  CreateInviteInput,
+  MoveSimulatedParticipantInput,
 } from './api';
 import {
   formatTimestamp,
