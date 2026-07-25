@@ -45,7 +45,10 @@ function replaceInfection(
   return infections;
 }
 
-function eventMetadata(state: RoundSnapshot, event: GameEvent): Pick<RoundSnapshot, 'revision' | 'lastEventAt' | 'appliedCommandIds'> {
+function eventMetadata(
+  state: RoundSnapshot,
+  event: GameEvent,
+): Pick<RoundSnapshot, 'revision' | 'lastEventAt' | 'appliedCommandIds'> {
   return {
     revision: event.revision,
     lastEventAt: event.occurredAt,
@@ -81,12 +84,16 @@ export function reduceRoundEvent(state: RoundSnapshot, event: GameEvent): RoundS
         startedAt: event.occurredAt,
         selectionSeed: event.seed,
         initialZombieParticipantId: event.initialZombieParticipantId,
-        participants: replaceParticipant(state, event.initialZombieParticipantId, (participant) => ({
-          ...participant,
-          state: 'zombie_active',
-          isInitialZombie: true,
-          infectedAt: event.occurredAt,
-        })),
+        participants: replaceParticipant(
+          state,
+          event.initialZombieParticipantId,
+          (participant) => ({
+            ...participant,
+            state: 'zombie_active',
+            isInitialZombie: true,
+            infectedAt: event.occurredAt,
+          }),
+        ),
       };
       break;
     case 'round.canceled':
