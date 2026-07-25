@@ -39,7 +39,9 @@ export class ExpoDevelopmentNotificationProvider implements ReceiptAwareNotifica
   private readonly client: ExpoPushClient;
 
   constructor(options: ExpoDevelopmentProviderOptions = {}) {
-    this.client = options.client ?? new Expo({ accessToken: options.accessToken });
+    const expoOptions =
+      options.accessToken === undefined ? {} : { accessToken: options.accessToken };
+    this.client = options.client ?? new Expo(expoOptions);
   }
 
   async send(message: PushMessage): Promise<PushDeliveryResult> {
