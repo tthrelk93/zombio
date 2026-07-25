@@ -1,0 +1,24 @@
+packages:
+  - apps/*
+  - packages/*
+  - tools/*
+
+allowBuilds:
+  '@node-rs/argon2': true
+  cpu-features: false
+  esbuild: true
+  msgpackr-extract: true
+  msw: true
+  protobufjs: true
+  ssh2: false
+
+minimumReleaseAgeExclude:
+  - '@hookform/resolvers@5.5.0'
+  - '@turbo/darwin-64@2.10.7'
+  - '@turbo/darwin-arm64@2.10.7'
+  - '@turbo/linux-64@2.10.7'
+  - '@turbo/linux-arm64@2.10.7'
+  - '@turbo/windows-64@2.10.7'
+  - '@turbo/windows-arm64@2.10.7'
+  - react-hook-form@7.83.0
+  - turbo@2.10.7
