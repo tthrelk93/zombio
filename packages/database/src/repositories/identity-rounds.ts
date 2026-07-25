@@ -124,12 +124,10 @@ export class IdentityRoundsRepository {
         const inserted = await transaction
           .insertInto('accounts')
           .values({
-            created_at: input.now,
             deleted_at: null,
             email: input.email,
             password_hash: input.passwordHash,
             status: 'active',
-            updated_at: input.now,
           })
           .returning(['created_at', 'email', 'id', 'status'])
           .executeTakeFirstOrThrow();
@@ -137,9 +135,7 @@ export class IdentityRoundsRepository {
           .insertInto('players')
           .values({
             account_id: inserted.id,
-            created_at: input.now,
             display_name: input.displayName,
-            updated_at: input.now,
           })
           .returning(['display_name'])
           .executeTakeFirstOrThrow();
@@ -150,7 +146,6 @@ export class IdentityRoundsRepository {
             account_id: inserted.id,
             location_processing_accepted_at: input.consent.locationProcessingAcceptedAt,
             privacy_version: input.consent.privacyVersion,
-            recorded_at: input.now,
             terms_version: input.consent.termsVersion,
           })
           .execute();
@@ -181,7 +176,7 @@ export class IdentityRoundsRepository {
         });
 
         return {
-          createdAt: inserted.created_at.toISOString(),
+          createdAt: databaseDate(inserted.created_at).toISOString(),
           displayName: player.display_name,
           email: inserted.email,
           id: inserted.id,
@@ -217,11 +212,11 @@ export class IdentityRoundsRepository {
   async updateDisplayName(
     accountId: string,
     displayName: string,
-    now: Date,
+    _now: Date,
   ): Promise<AccountView | null> {
     const updated = await this.database
       .updateTable('players')
-      .set({ display_name: displayName, updated_at: now })
+      .set({ display_name: displayName })
       .from('accounts')
       .whereRef('accounts.id', '=', 'players.account_id')
       .where('accounts.id', '=', accountId)
@@ -263,7 +258,8 @@ export class IdentityRoundsRepository {
         return { kind: 'owned-by-another-account' } as const;
       }
 
-      const registeredAt = existing?.registered_at ?? input.now;
+      const registeredAt =
+        existing === undefined ? input.now : databaseDate(existing.registered_at);
       if (existing === undefined) {
         await transaction
           .insertInto('devices')
@@ -276,7 +272,6 @@ export class IdentityRoundsRepository {
             platform: input.platform,
             push_token_ciphertext: input.ciphertext,
             push_token_hash: input.hash,
-            registered_at: input.now,
             revoked_at: null,
             time_zone: input.timeZone,
           })
@@ -332,7 +327,10 @@ export class IdentityRoundsRepository {
         .where('completed_at', 'is', null)
         .executeTakeFirst();
       if (existing !== undefined) {
-        return { effectiveAt: existing.effective_at, requestedAt: existing.requested_at };
+        return {
+          effectiveAt: existing.effective_at,
+          requestedAt: databaseDate(existing.requested_at),
+        };
       }
 
       const deletion = await transaction
@@ -342,13 +340,12 @@ export class IdentityRoundsRepository {
           canceled_at: null,
           completed_at: null,
           effective_at: input.effectiveAt,
-          requested_at: input.now,
         })
         .returning(['effective_at', 'requested_at'])
         .executeTakeFirstOrThrow();
       await transaction
         .updateTable('accounts')
-        .set({ status: 'deletion_pending', updated_at: input.now })
+        .set({ status: 'deletion_pending' })
         .where('id', '=', input.accountId)
         .execute();
       await transaction
@@ -375,7 +372,10 @@ export class IdentityRoundsRepository {
         subjectType: 'account',
       });
 
-      return { effectiveAt: deletion.effective_at, requestedAt: deletion.requested_at };
+      return {
+        effectiveAt: deletion.effective_at,
+        requestedAt: databaseDate(deletion.requested_at),
+      };
     });
   }
 
@@ -400,7 +400,9 @@ export class IdentityRoundsRepository {
         .where('action', '=', 'consent.withdrawn')
         .where('request_id', '=', input.requestId)
         .executeTakeFirst();
-      if (existing !== undefined) return { withdrawnAt: existing.occurred_at };
+      if (existing !== undefined) {
+        return { withdrawnAt: databaseDate(existing.occurred_at) };
+      }
 
       await transaction
         .updateTable('auth_sessions')
@@ -475,7 +477,6 @@ export class IdentityRoundsRepository {
           account_id: input.accountId,
           device_id: input.deviceId,
           expires_at: input.expiresAt,
-          issued_at: input.issuedAt,
           last_used_at: null,
           refresh_token_hash: input.refreshTokenHash,
           revoked_at: null,
@@ -578,7 +579,6 @@ export class IdentityRoundsRepository {
           account_id: current.account_id,
           device_id: current.device_id,
           expires_at: input.nextExpiresAt,
-          issued_at: input.now,
           last_used_at: null,
           refresh_token_hash: input.nextTokenHash,
           revoked_at: null,
@@ -778,7 +778,6 @@ export class IdentityRoundsRepository {
         .insertInto('idempotency_records')
         .values({
           account_id: input.creatorAccountId,
-          created_at: input.now,
           expires_at: input.expiresAt,
           idempotency_key: input.inviteId,
           request_hash: input.codeHash,
@@ -892,12 +891,10 @@ export class IdentityRoundsRepository {
           immunity_ends_at: null,
           incubation_ends_at: null,
           infected_at: null,
-          joined_at: input.now,
           player_id: input.playerId,
           revision: 0,
           round_id: input.roundId,
           state: 'survivor',
-          updated_at: input.now,
         })
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -1015,7 +1012,6 @@ export class IdentityRoundsRepository {
           ended_at: canceled ? input.now : null,
           event_revision: revision,
           status: canceled ? 'canceled' : 'active',
-          updated_at: input.now,
         })
         .where('id', '=', input.roundId)
         .execute();
@@ -1081,7 +1077,6 @@ export class IdentityRoundsRepository {
         platform: 'ios',
         push_token_ciphertext: placeholder,
         push_token_hash: createHash('sha256').update(placeholder).digest(),
-        registered_at: now,
         revoked_at: null,
         time_zone: 'UTC',
       })
@@ -1130,7 +1125,9 @@ export class IdentityRoundsRepository {
       adultEligible: eligibility !== undefined,
       currentConsent:
         acceptedConsent !== undefined &&
-        (withdrawal === undefined || withdrawal.occurred_at < acceptedConsent.recorded_at),
+        (withdrawal === undefined ||
+          databaseDate(withdrawal.occurred_at).getTime() <
+            databaseDate(acceptedConsent.recorded_at).getTime()),
     };
   }
 
@@ -1169,7 +1166,7 @@ export class IdentityRoundsRepository {
       readonly id: string;
       readonly immunity_ends_at: Date | null;
       readonly incubation_ends_at: Date | null;
-      readonly joined_at: Date;
+      readonly joined_at: unknown;
       readonly player_id: string;
       readonly revision: number;
       readonly round_id: string;
@@ -1186,7 +1183,7 @@ export class IdentityRoundsRepository {
       immunityEndsAt: participant.immunity_ends_at?.toISOString() ?? null,
       incubationEndsAt: participant.incubation_ends_at?.toISOString() ?? null,
       infectionAttemptId: infection?.id ?? null,
-      joinedAt: participant.joined_at.toISOString(),
+      joinedAt: databaseDate(participant.joined_at).toISOString(),
       playerId: participant.player_id,
       revision: Number(participant.revision),
       roundId: participant.round_id,
@@ -1224,7 +1221,6 @@ export class IdentityRoundsRepository {
       .insertInto('idempotency_records')
       .values({
         account_id: input.accountId,
-        created_at: input.now,
         expires_at: new Date(input.now.getTime() + JOIN_IDEMPOTENCY_LIFETIME_MS),
         idempotency_key: input.idempotencyKey,
         request_hash: requestHash,
@@ -1238,11 +1234,11 @@ export class IdentityRoundsRepository {
   private async nextRoundRevision(
     transaction: Transaction<Database>,
     roundId: string,
-    now: Date,
+    _now: Date,
   ): Promise<number> {
     const round = await transaction
       .updateTable('rounds')
-      .set({ event_revision: sql`event_revision + 1`, updated_at: now })
+      .set({ event_revision: sql`event_revision + 1` })
       .where('id', '=', roundId)
       .returning(['event_revision'])
       .executeTakeFirstOrThrow();
@@ -1270,7 +1266,6 @@ export class IdentityRoundsRepository {
         actor_id: input.actorId,
         actor_type: input.actorType,
         context: input.context,
-        occurred_at: input.now,
         outcome: input.outcome,
         request_id: input.requestId,
         subject_id: input.subjectId,
@@ -1281,14 +1276,14 @@ export class IdentityRoundsRepository {
 }
 
 function mapAccount(account: {
-  readonly created_at: Date;
+  readonly created_at: unknown;
   readonly display_name: string;
   readonly email: string;
   readonly id: string;
   readonly status: AccountStatus;
 }): AccountView {
   return {
-    createdAt: account.created_at.toISOString(),
+    createdAt: databaseDate(account.created_at).toISOString(),
     displayName: account.display_name,
     email: account.email,
     id: account.id,
@@ -1361,4 +1356,13 @@ function decodeCursor(value: string): RoundCursor | null {
   } catch {
     return null;
   }
+}
+
+function databaseDate(value: unknown): Date {
+  if (value instanceof Date) return value;
+  if (typeof value === 'string' || typeof value === 'number') {
+    const parsed = new Date(value);
+    if (Number.isFinite(parsed.getTime())) return parsed;
+  }
+  throw new TypeError('Database timestamp was not a valid instant');
 }
