@@ -75,8 +75,6 @@ export function parsePrivacySafePushPayload(input: unknown): PushPayload {
 export function toPrivacySafeProviderData(payload: PushPayload): PrivacySafeProviderData {
   const parsed = parsePrivacySafePushPayload(payload);
   const base = {
-    version: parsed.version,
-    type: parsed.type,
     notificationId: parsed.notificationId,
     roundId: parsed.roundId,
   } as const;
