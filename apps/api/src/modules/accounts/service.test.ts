@@ -12,6 +12,7 @@ import {
 } from './service';
 
 const ACCOUNT = {
+  adultEligibility: 'eligible',
   createdAt: '2026-01-01T00:00:00.000Z',
   displayName: 'Morgan',
   email: 'morgan@example.com',
@@ -19,9 +20,7 @@ const ACCOUNT = {
   status: 'active',
 } as const;
 
-function accountStore(
-  createAccount: AccountStore['createAccount'],
-): AccountStore {
+function accountStore(createAccount: AccountStore['createAccount']): AccountStore {
   return {
     createAccount,
     getAccount: vi.fn(async () => ACCOUNT),
@@ -41,7 +40,11 @@ function accountStore(
       ...ACCOUNT,
       displayName,
     })),
-    withdrawConsent: vi.fn(async (input) => ({ withdrawnAt: input.now })),
+    withdrawConsent: vi.fn(async (input) => ({
+      consent: input.consent,
+      kind: 'withdrawn' as const,
+      withdrawnAt: input.now,
+    })),
   };
 }
 
@@ -53,7 +56,11 @@ describe('AccountService', () => {
       return { account: ACCOUNT, kind: 'created' };
     });
     const eligibility: AdultEligibilityVerifier = {
-      verify: vi.fn(async () => ({ eligible: true, policyVersion: 'adult-v2' })),
+      verify: vi.fn(async () => ({
+        attestedAt: new Date('2026-01-01T00:00:00.000Z'),
+        eligible: true,
+        policyVersion: 'adult-v2',
+      })),
     };
     const passwords: PasswordHasher = {
       hash: vi.fn(async () => '$argon2id$test'),
@@ -87,7 +94,7 @@ describe('AccountService', () => {
     );
 
     expect(eligibility.verify).toHaveBeenCalledWith(evidence, new Date('2026-01-01T00:00:00.000Z'));
-    expect(persisted?.eligibilityPolicyVersion).toBe('adult-v2');
+    expect(persisted?.eligibility.policyVersion).toBe('adult-v2');
     expect(persisted?.email).toBe('morgan@example.com');
     expect(persisted?.displayName).toBe('Morgan');
     expect(JSON.stringify(persisted)).not.toContain('1990-02-03');
@@ -103,7 +110,13 @@ describe('AccountService', () => {
     const service = new AccountService(
       {
         clock: new ManualClock(),
-        eligibility: { verify: vi.fn(async () => ({ eligible: true, policyVersion: 'adult-v1' })) },
+        eligibility: {
+          verify: vi.fn(async () => ({
+            attestedAt: new Date('2026-01-01T00:00:00.000Z'),
+            eligible: true,
+            policyVersion: 'adult-v1',
+          })),
+        },
         passwords,
         pushTokens: { protect: () => ({ ciphertext: new Uint8Array(), hash: new Uint8Array(32) }) },
         store: accountStore(createAccount),
@@ -140,7 +153,13 @@ describe('AccountService', () => {
     const service = new AccountService(
       {
         clock: new ManualClock(),
-        eligibility: { verify: async () => ({ eligible: true, policyVersion: 'adult-v1' }) },
+        eligibility: {
+          verify: async () => ({
+            attestedAt: new Date('2026-01-01T00:00:00.000Z'),
+            eligible: true,
+            policyVersion: 'adult-v1',
+          }),
+        },
         passwords: { hash: async () => 'hash', verify: async () => true },
         pushTokens: { protect: () => ({ ciphertext: new Uint8Array(), hash: new Uint8Array(32) }) },
         store,

@@ -3,12 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ManualClock } from '@zombio/test-support';
 
 import type { SessionPrincipal } from '../auth/service';
-import {
-  InviteCodeCodec,
-  RoundJoinPolicy,
-  RoundService,
-  type RoundStore,
-} from './service';
+import { RoundJoinPolicy, RoundService, type RoundStore } from './service';
 
 const ACCOUNT_ID = '00000001-0000-4000-8000-000000000001';
 const PLAYER_ID = '00000001-0000-4000-8000-000000000002';
@@ -34,7 +29,25 @@ const PRINCIPAL: SessionPrincipal = {
 
 function roundStore(): RoundStore {
   return {
-    createRoundInvite: vi.fn(async () => ({ kind: 'created' as const })),
+    createRoundInvite: vi.fn(async (input) => ({
+      invite: {
+        createdAt: input.now.toISOString(),
+        expiresAt: input.expiresAt.toISOString(),
+        inviteePlayerId: input.inviteePlayerId,
+        inviteId: input.inviteId,
+        roundId: input.roundId,
+      },
+      kind: 'created' as const,
+    })),
+    forfeitRound: vi.fn(async (input) => ({
+      forfeit: {
+        forfeitedAt: input.now.toISOString(),
+        playerId: input.playerId,
+        reason: input.reason,
+        roundId: input.roundId,
+      },
+      kind: 'forfeited' as const,
+    })),
     getRoundState: vi.fn(async () => null),
     joinRound: vi.fn(async () => ({ kind: 'joined' as const, participant: PARTICIPANT })),
     listRounds: vi.fn(async () => ({ page: { nextCursor: null }, rounds: [] })),
@@ -47,7 +60,7 @@ function roundStore(): RoundStore {
 }
 
 describe('RoundService', () => {
-  it('passes only a digest of the invite code into the join transaction', async () => {
+  it('joins only when the durable invite lookup accepts the authenticated player', async () => {
     const store = roundStore();
     const service = new RoundService(
       { clock: new ManualClock(), store },
@@ -58,38 +71,59 @@ describe('RoundService', () => {
       ROUND_ID,
       PRINCIPAL,
       { idempotencyKey: 'idempotency-key-0001' },
-      'secret-round-invite-code-0001',
       'join-request',
     );
 
     const stored = vi.mocked(store.joinRound).mock.calls[0]?.[0];
-    expect(stored?.inviteCodeHash).toHaveLength(32);
-    expect(Buffer.from(stored?.inviteCodeHash ?? []).toString('utf8')).not.toContain(
-      'secret-round-invite-code-0001',
-    );
+    expect(stored).toMatchObject({ accountId: ACCOUNT_ID, playerId: PLAYER_ID, roundId: ROUND_ID });
+    expect(stored).not.toHaveProperty('inviteCode');
   });
 
-  it('returns a raw invite once while storing only its hash', async () => {
+  it('creates a player-bound invite using the contract idempotency key', async () => {
     const store = roundStore();
-    const codec = new InviteCodeCodec();
     const service = new RoundService(
-      { clock: new ManualClock(), invites: codec, store },
+      { clock: new ManualClock(), store },
       { consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' } },
     );
 
-    const invite = await service.issueInvite(
+    const invite = await service.createInvite(
       ROUND_ID,
-      { actorId: ACCOUNT_ID, actorType: 'service' },
+      PRINCIPAL,
       {
-        expiresAt: new Date('2026-01-02T00:00:00.000Z'),
-        inviteId: '00000001-0000-4000-8000-000000000005',
-        uses: 3,
+        expiresAt: '2026-01-02T00:00:00.000Z',
+        idempotencyKey: 'idempotency-key-0002',
+        inviteePlayerId: '00000001-0000-4000-8000-000000000005',
       },
+      'invite-request',
     );
 
     const stored = vi.mocked(store.createRoundInvite).mock.calls[0]?.[0];
-    expect(stored?.codeHash).toEqual(codec.hash(invite.code));
-    expect(stored).not.toHaveProperty('code');
+    expect(stored).toMatchObject({
+      creatorAccountId: ACCOUNT_ID,
+      idempotencyKey: 'idempotency-key-0002',
+      inviteePlayerId: '00000001-0000-4000-8000-000000000005',
+    });
+    expect(invite.inviteId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('records a forfeit against the authenticated participant', async () => {
+    const store = roundStore();
+    const service = new RoundService(
+      { clock: new ManualClock(), store },
+      { consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' } },
+    );
+
+    await expect(
+      service.forfeitRound(
+        ROUND_ID,
+        PRINCIPAL,
+        { idempotencyKey: 'idempotency-key-0003', reason: 'safety' },
+        'forfeit-request',
+      ),
+    ).resolves.toMatchObject({ playerId: PLAYER_ID, reason: 'safety', roundId: ROUND_ID });
+    expect(store.forfeitRound).toHaveBeenCalledWith(
+      expect.objectContaining({ accountId: ACCOUNT_ID, playerId: PLAYER_ID }),
+    );
   });
 
   it('surfaces the transactional insufficient-player cancellation', async () => {
