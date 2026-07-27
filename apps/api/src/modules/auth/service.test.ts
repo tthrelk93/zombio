@@ -99,7 +99,11 @@ describe('AuthService', () => {
     const rotation = vi.mocked(store.rotateRefreshSession).mock.calls[0]?.[0];
     expect(rotation?.currentTokenHash).toHaveLength(32);
     expect(rotation?.nextTokenHash).toHaveLength(32);
-    expect(Buffer.from(rotation?.currentTokenHash ?? []).equals(Buffer.from(rotation?.nextTokenHash ?? []))).toBe(false);
+    expect(
+      Buffer.from(rotation?.currentTokenHash ?? []).equals(
+        Buffer.from(rotation?.nextTokenHash ?? []),
+      ),
+    ).toBe(false);
   });
 
   it('rejects login when adult eligibility is absent', async () => {

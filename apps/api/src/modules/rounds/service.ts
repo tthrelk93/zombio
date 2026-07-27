@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 
 import type { AccountStatus, ParticipantState, RoundStatus } from '@zombio/contracts';
 
@@ -50,12 +50,36 @@ export type JoinRoundStoreResult =
         | 'idempotency-conflict'
         | 'invite-invalid'
         | 'not-found'
-        | 'not-joinable';
+        | 'not-joinable'
+        | 'round-forfeited';
     };
 
 export type CreateInviteStoreResult =
-  | { readonly kind: 'created' }
-  | { readonly kind: 'not-found' | 'not-scheduled' };
+  | { readonly invite: RoundInviteReceipt; readonly kind: 'created' }
+  | {
+      readonly kind: 'idempotency-conflict' | 'invitee-not-found' | 'not-found' | 'not-scheduled';
+    };
+
+export interface RoundInviteReceipt {
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly inviteePlayerId: string;
+  readonly inviteId: string;
+  readonly roundId: string;
+}
+
+export interface RoundForfeitReceipt {
+  readonly forfeitedAt: string;
+  readonly playerId: string;
+  readonly reason: 'connectivity' | 'player_request' | 'safety';
+  readonly roundId: string;
+}
+
+export type ForfeitRoundStoreResult =
+  | { readonly forfeit: RoundForfeitReceipt; readonly kind: 'forfeited' }
+  | {
+      readonly kind: 'idempotency-conflict' | 'not-active' | 'not-found' | 'not-participant';
+    };
 
 export type StartRoundStoreResult =
   | {
@@ -76,48 +100,36 @@ export interface RoundStore {
     readonly accountId: string;
     readonly consent: ConsentRequirement;
     readonly idempotencyKey: string;
-    readonly inviteCodeHash: Uint8Array;
     readonly now: Date;
     readonly playerId: string;
     readonly requestId: string;
     readonly roundId: string;
   }): Promise<JoinRoundStoreResult>;
   createRoundInvite(input: {
-    readonly codeHash: Uint8Array;
     readonly creatorAccountId: string;
     readonly expiresAt: Date;
+    readonly idempotencyKey: string;
+    readonly inviteePlayerId: string;
     readonly inviteId: string;
     readonly now: Date;
+    readonly requestId: string;
     readonly roundId: string;
-    readonly uses: number;
   }): Promise<CreateInviteStoreResult>;
+  forfeitRound(input: {
+    readonly accountId: string;
+    readonly idempotencyKey: string;
+    readonly now: Date;
+    readonly playerId: string;
+    readonly reason: 'connectivity' | 'player_request' | 'safety';
+    readonly requestId: string;
+    readonly roundId: string;
+  }): Promise<ForfeitRoundStoreResult>;
   startScheduledRound(input: {
     readonly consent: ConsentRequirement;
     readonly now: Date;
     readonly requestId: string;
     readonly roundId: string;
   }): Promise<StartRoundStoreResult>;
-}
-
-export interface RoundInvite {
-  readonly code: string;
-  readonly expiresAt: string;
-}
-
-export interface ServiceActor {
-  readonly actorId: string;
-  readonly actorType: 'service';
-}
-
-export class InviteCodeCodec {
-  issue(): { readonly code: string; readonly hash: Uint8Array } {
-    const code = randomBytes(24).toString('base64url');
-    return { code, hash: this.hash(code) };
-  }
-
-  hash(code: string): Uint8Array {
-    return createHash('sha256').update(code, 'utf8').digest();
-  }
 }
 
 export interface RoundServiceOptions {
@@ -127,19 +139,16 @@ export interface RoundServiceOptions {
 export class RoundService {
   private readonly clock: Clock;
   private readonly consent: ConsentRequirement;
-  private readonly invites: InviteCodeCodec;
   private readonly store: RoundStore;
 
   constructor(
     dependencies: {
       readonly clock: Clock;
-      readonly invites?: InviteCodeCodec;
       readonly store: RoundStore;
     },
     options: RoundServiceOptions,
   ) {
     this.clock = dependencies.clock;
-    this.invites = dependencies.invites ?? new InviteCodeCodec();
     this.store = dependencies.store;
     this.consent = options.consent;
   }
@@ -164,14 +173,12 @@ export class RoundService {
     roundId: string,
     principal: SessionPrincipal,
     input: { readonly idempotencyKey: string },
-    inviteCode: string,
     requestId: string,
   ): Promise<ParticipantView> {
     const result = await this.store.joinRound({
       accountId: principal.accountId,
       consent: this.consent,
       idempotencyKey: input.idempotencyKey,
-      inviteCodeHash: this.invites.hash(inviteCode),
       now: this.clock.now(),
       playerId: principal.playerId,
       requestId,
@@ -193,38 +200,45 @@ export class RoundService {
           409,
         );
       case 'invite-invalid':
-        throw new ApiModuleError('ROUND_NOT_JOINABLE', 'The round invite is invalid or expired', 409);
+        throw new ApiModuleError(
+          'ROUND_NOT_JOINABLE',
+          'The round invite is invalid or expired',
+          409,
+        );
       case 'not-joinable':
         throw new ApiModuleError('ROUND_NOT_JOINABLE', 'The round is not joinable', 409);
+      case 'round-forfeited':
+        throw new ApiModuleError('ROUND_FORFEITED', 'The player already forfeited this round', 409);
       case 'not-found':
         throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The round was not found', 404);
     }
   }
 
-  async issueInvite(
+  async createInvite(
     roundId: string,
-    actor: ServiceActor,
-    options: { readonly expiresAt: Date; readonly inviteId: string; readonly uses: number },
-  ): Promise<RoundInvite> {
-    if (actor.actorType !== 'service' || actor.actorId.length === 0) {
-      throw new ApiModuleError('AUTH_REQUIRED', 'A service identity is required', 401);
-    }
-    if (!Number.isSafeInteger(options.uses) || options.uses < 1) {
-      throw new ApiModuleError('VALIDATION_FAILED', 'Invite uses must be a positive integer', 400);
-    }
-    if (options.expiresAt.getTime() <= this.clock.now().getTime()) {
+    principal: SessionPrincipal,
+    input: {
+      readonly expiresAt: string;
+      readonly idempotencyKey: string;
+      readonly inviteePlayerId: string;
+    },
+    requestId: string,
+  ): Promise<RoundInviteReceipt> {
+    const now = this.clock.now();
+    const expiresAt = new Date(input.expiresAt);
+    if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= now.getTime()) {
       throw new ApiModuleError('VALIDATION_FAILED', 'Invite expiry must be in the future', 400);
     }
 
-    const invitation = this.invites.issue();
     const result = await this.store.createRoundInvite({
-      codeHash: invitation.hash,
-      creatorAccountId: actor.actorId,
-      expiresAt: options.expiresAt,
-      inviteId: options.inviteId,
-      now: this.clock.now(),
+      creatorAccountId: principal.accountId,
+      expiresAt,
+      idempotencyKey: input.idempotencyKey,
+      inviteePlayerId: input.inviteePlayerId,
+      inviteId: randomUUID(),
+      now,
+      requestId,
       roundId,
-      uses: options.uses,
     });
     if (result.kind === 'not-found') {
       throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The round was not found', 404);
@@ -232,7 +246,62 @@ export class RoundService {
     if (result.kind === 'not-scheduled') {
       throw new ApiModuleError('ROUND_NOT_JOINABLE', 'Invites require a scheduled round', 409);
     }
-    return { code: invitation.code, expiresAt: options.expiresAt.toISOString() };
+    if (result.kind === 'invitee-not-found') {
+      throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The invited player was not found', 404);
+    }
+    if (result.kind === 'idempotency-conflict') {
+      throw new ApiModuleError(
+        'IDEMPOTENCY_CONFLICT',
+        'The idempotency key was used for another invite',
+        409,
+      );
+    }
+    if (result.kind !== 'created') {
+      throw new ApiModuleError('INTERNAL_ERROR', 'Invite creation returned an invalid result', 500);
+    }
+    return {
+      createdAt: result.invite.createdAt,
+      expiresAt: result.invite.expiresAt,
+      inviteePlayerId: result.invite.inviteePlayerId,
+      inviteId: result.invite.inviteId,
+      roundId: result.invite.roundId,
+    };
+  }
+
+  async forfeitRound(
+    roundId: string,
+    principal: SessionPrincipal,
+    input: {
+      readonly idempotencyKey: string;
+      readonly reason: 'connectivity' | 'player_request' | 'safety';
+    },
+    requestId: string,
+  ): Promise<RoundForfeitReceipt> {
+    const result = await this.store.forfeitRound({
+      accountId: principal.accountId,
+      idempotencyKey: input.idempotencyKey,
+      now: this.clock.now(),
+      playerId: principal.playerId,
+      reason: input.reason,
+      requestId,
+      roundId,
+    });
+    switch (result.kind) {
+      case 'forfeited':
+        return result.forfeit;
+      case 'idempotency-conflict':
+        throw new ApiModuleError(
+          'IDEMPOTENCY_CONFLICT',
+          'The idempotency key was used for another forfeit',
+          409,
+        );
+      case 'not-active':
+        throw new ApiModuleError('ROUND_NOT_ACTIVE', 'The round cannot be forfeited', 409);
+      case 'not-participant':
+        throw new ApiModuleError('PARTICIPANT_NOT_FOUND', 'The participant was not found', 404);
+      case 'not-found':
+        throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The round was not found', 404);
+    }
   }
 
   async startScheduledRound(roundId: string, requestId: string): Promise<StartRoundStoreResult> {
