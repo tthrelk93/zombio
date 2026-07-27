@@ -13,6 +13,13 @@ review of the Apple App Store and Google Play policies immediately before
 submission. Store forms, URLs, processor terms, and the shipped binaries must
 be checked against the actual release.
 
+Repository-wide runtime source scans are deferred until every provider is
+integrated. The policy tests in this revision cover the local policy model,
+documents, and approved shared contracts; they are not evidence that sibling
+runtime providers satisfy the boundary. The manual physical-device gate
+remains open, and this revision does not claim completed testing on
+credentialed iOS or Android devices.
+
 ## Documents
 
 - [Architecture and security boundary](architecture-security-boundary.md)
@@ -25,10 +32,10 @@ be checked against the actual release.
 
 ## Current release blockers
 
-The shared foundation constant `RETENTION.securityAuditMs` is 400 days. This
-policy limits redacted security-audit records to 30 days. The shared contract
-is outside this node's write ownership, so broader distribution stays blocked
-until its owner changes the constant and the deletion job is tested.
+The shared foundation constant `RETENTION.securityAuditMs` is 30 days and now
+matches this policy. Broader distribution stays blocked until the integrated
+provider proves that the deletion job and storage expiry enforce that value.
+A matching constant is contract evidence, not runtime evidence.
 
 The foundation currently expires raw coordinates after two minutes. That is
 inside this policy's five-minute ceiling. Two minutes remains the configured
