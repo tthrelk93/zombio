@@ -1,0 +1,20 @@
+{
+  "name": "@zombio/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@zombio/contracts": "workspace:*",
+    "@zombio/test-support": "workspace:*",
+    "kysely": "0.29.4",
+    "pg": "8.22.0",
+    "zod": "4.4.3"
+  }
+}

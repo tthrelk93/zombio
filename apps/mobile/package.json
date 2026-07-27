@@ -1,0 +1,46 @@
+{
+  "name": "@zombio/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "android": "expo run:android",
+    "build": "expo export --platform all",
+    "ios": "expo run:ios",
+    "start": "expo start",
+    "test": "pnpm --workspace-root exec vitest run --project mobile",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "57.0.7",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-navigation/native": "7.3.14",
+    "@react-navigation/native-stack": "7.18.6",
+    "@tanstack/react-query": "5.101.4",
+    "@zombio/contracts": "workspace:*",
+    "@zombio/test-support": "workspace:*",
+    "expo": "~57.0.8",
+    "expo-constants": "~57.0.7",
+    "expo-dev-client": "~57.0.9",
+    "expo-device": "~57.0.1",
+    "expo-location": "~57.0.6",
+    "expo-notifications": "~57.0.7",
+    "expo-secure-store": "~57.0.1",
+    "expo-splash-screen": "~57.0.5",
+    "expo-status-bar": "~57.0.1",
+    "expo-task-manager": "~57.0.6",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-hook-form": "7.83.0",
+    "react-native": "0.86.0",
+    "react-native-gesture-handler": "2.32.0",
+    "react-native-safe-area-context": "5.7.0",
+    "react-native-screens": "4.26.2",
+    "react-native-web": "0.21.2",
+    "zustand": "5.0.14"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.17",
+    "typescript": "5.9.3"
+  }
+}
