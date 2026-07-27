@@ -1,7 +1,13 @@
 import type { PushPayload } from '@zombio/contracts';
 import { useEffect, useRef, useState } from 'react';
 
-import { ApiClient, type Account, type RoundList, type RoundState } from './api';
+import {
+  ApiClient,
+  type Account,
+  type AdultEligibilityProof,
+  type RoundList,
+  type RoundState,
+} from './api';
 import { attestAdultEligibility } from './auth/adult-eligibility';
 import { SessionStore } from './auth/session-store';
 import { PlayerClientError, publicErrorMessage } from './errors';
@@ -26,8 +32,6 @@ export type ReportCategory =
   'cheating' | 'harassment' | 'inappropriate_name' | 'other' | 'unsafe_behavior';
 
 export interface RegistrationInput {
-  readonly confirmsAdult: boolean;
-  readonly dateOfBirth: string;
   readonly displayName: string;
   readonly email: string;
   readonly password: string;
@@ -35,6 +39,7 @@ export interface RegistrationInput {
 
 export interface PlayerClientModel {
   readonly account: Account | null;
+  readonly adultEligibilityReady: boolean;
   readonly busy: boolean;
   readonly connectionState: ConnectionState;
   readonly errorMessage: string | null;
@@ -46,6 +51,7 @@ export interface PlayerClientModel {
   readonly pushEnabled: boolean;
   readonly ready: boolean;
   readonly rounds: readonly RoundSummary[];
+  readonly clearAdultEligibilityProof: () => void;
   readonly clearMessages: () => void;
   readonly deleteAccount: () => Promise<void>;
   readonly enableAlerts: () => Promise<void>;
@@ -65,6 +71,10 @@ export interface PlayerClientModel {
     block: boolean,
   ) => Promise<void>;
   readonly reverseInfection: () => Promise<void>;
+  readonly verifyAdultEligibility: (
+    dateOfBirth: string,
+    confirmsAdult: boolean,
+  ) => Promise<void>;
   readonly withdrawLocationConsent: () => Promise<void>;
 }
 
@@ -100,7 +110,10 @@ export function usePlayerClient(
   const { api, blocks, location, ports, sessions } = runtimeRef.current;
   const socketRef = useRef<RoundSocket | null>(null);
   const liveRoundRef = useRef<LiveRound>(EMPTY_LIVE_ROUND);
+  const adultEligibilityProofRef = useRef<AdultEligibilityProof | null>(null);
+  const adultEligibilityProofGenerationRef = useRef(0);
   const [account, setAccount] = useState<Account | null>(null);
+  const [adultEligibilityReady, setAdultEligibilityReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [connectionState, setConnectionState] = useState<ConnectionState>('offline');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -230,18 +243,48 @@ export function usePlayerClient(
     }
   };
 
-  const register = async (input: RegistrationInput): Promise<void> => {
+  const clearAdultEligibilityProof = (): void => {
+    adultEligibilityProofGenerationRef.current += 1;
+    adultEligibilityProofRef.current = null;
+    setAdultEligibilityReady(false);
+  };
+
+  const verifyAdultEligibility = async (
+    dateOfBirth: string,
+    confirmsAdult: boolean,
+  ): Promise<void> => {
+    clearAdultEligibilityProof();
+    const proofGeneration = adultEligibilityProofGenerationRef.current;
     await run(async () => {
-      let adultEligibility: ReturnType<typeof attestAdultEligibility>;
       try {
-        adultEligibility = attestAdultEligibility(input.dateOfBirth, input.confirmsAdult);
+        void attestAdultEligibility(dateOfBirth, confirmsAdult);
       } catch (error) {
         throw new PlayerClientError(
           error instanceof Error ? error.message : 'Enter a valid date of birth.',
           { code: 'VALIDATION_FAILED' },
         );
       }
+      const proof = await api.createAdultEligibilityProof(dateOfBirth);
+      if (proofGeneration !== adultEligibilityProofGenerationRef.current) {
+        return;
+      }
+      adultEligibilityProofRef.current = proof;
+      setAdultEligibilityReady(true);
+      setNotice('Eligibility confirmed. Your birth date was cleared.');
+    });
+  };
+
+  const register = async (input: RegistrationInput): Promise<void> => {
+    await run(async () => {
+      const proof = adultEligibilityProofRef.current;
+      clearAdultEligibilityProof();
+      if (!proof || Date.parse(proof.expiresAt) <= Date.now()) {
+        throw new PlayerClientError('Verify adult eligibility before creating an account.', {
+          code: 'VALIDATION_FAILED',
+        });
+      }
       await api.createAccount({
+        adultEligibilityToken: proof.adultEligibilityToken,
         displayName: input.displayName,
         email: input.email,
         password: input.password,
@@ -256,12 +299,6 @@ export function usePlayerClient(
         password: input.password,
         deviceId: await sessions.deviceId(),
       });
-      const eligibilityReceipt = await api.setAdultEligibility(adultEligibility);
-      if (eligibilityReceipt.status !== 'eligible') {
-        throw new PlayerClientError('This account is not eligible for play.', {
-          code: 'VALIDATION_FAILED',
-        });
-      }
       await ports.storage.setItem(CONSENT_KEY, 'accepted');
       setLocationConsent(true);
       await loadAccount();
@@ -312,10 +349,17 @@ export function usePlayerClient(
       const resolvedRoundId = parsedInvite?.roundId ?? roundId;
       const resolvedInviteCode =
         parsedInvite?.inviteCode ?? (inviteRoundId === resolvedRoundId ? inviteCode : null);
+      if (!resolvedInviteCode) {
+        throw new PlayerClientError('Open a valid round invitation before joining.', {
+          code: 'VALIDATION_FAILED',
+        });
+      }
       await api.joinRound(
         resolvedRoundId,
-        { idempotencyKey: createIdempotencyKey('join-round') },
-        resolvedInviteCode,
+        {
+          idempotencyKey: createIdempotencyKey('join-round'),
+          inviteCode: resolvedInviteCode,
+        },
       );
       const snapshot = await api.getRound(resolvedRoundId);
       applySnapshot(snapshot);
@@ -476,6 +520,7 @@ export function usePlayerClient(
 
   return {
     account,
+    adultEligibilityReady,
     busy,
     connectionState,
     errorMessage,
@@ -487,6 +532,7 @@ export function usePlayerClient(
     pushEnabled,
     ready,
     rounds,
+    clearAdultEligibilityProof,
     clearMessages: () => {
       setErrorMessage(null);
       setNotice(null);
@@ -504,6 +550,7 @@ export function usePlayerClient(
     register,
     reportAndBlock,
     reverseInfection,
+    verifyAdultEligibility,
     withdrawLocationConsent,
   };
 }
