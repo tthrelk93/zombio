@@ -22,3 +22,6 @@ minimumReleaseAgeExclude:
   - '@turbo/windows-arm64@2.10.7'
   - react-hook-form@7.83.0
   - turbo@2.10.7
+
+patchedDependencies:
+  markdownlint-cli2@0.23.1: scripts/patches/markdownlint-cli2@0.23.1.patch

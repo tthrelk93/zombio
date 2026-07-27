@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import {
   AccountStatusSchema,
+  AdultEligibilityStatusSchema,
   DisplayNameSchema,
   EmailSchema,
   HealthSchema,
@@ -35,7 +36,31 @@ export const AccountSchema = z.object({
   email: EmailSchema,
   displayName: DisplayNameSchema,
   status: AccountStatusSchema,
+  adultEligibility: AdultEligibilityStatusSchema,
   createdAt: TimestampSchema,
+});
+
+export const SetAdultEligibilityRequestSchema = z.object({
+  isAdult: z.boolean(),
+  policyVersion: z.string().min(1).max(32),
+  attestedAt: TimestampSchema,
+});
+
+export const AdultEligibilityReceiptSchema = z.object({
+  status: AdultEligibilityStatusSchema,
+  policyVersion: z.string().min(1).max(32),
+  recordedAt: TimestampSchema,
+});
+
+export const WithdrawConsentRequestSchema = z.object({
+  consent: z.enum(['terms', 'privacy', 'location_processing']),
+  reason: z.string().trim().min(1).max(500).optional(),
+  idempotencyKey: IdempotencyKeySchema,
+});
+
+export const ConsentWithdrawalReceiptSchema = z.object({
+  consent: z.enum(['terms', 'privacy', 'location_processing']),
+  withdrawnAt: TimestampSchema,
 });
 
 export const UpdateAccountRequestSchema = z.object({
@@ -92,6 +117,32 @@ export const RoundListSchema = z.object({
 
 export const JoinRoundRequestSchema = z.object({
   idempotencyKey: IdempotencyKeySchema,
+});
+
+export const CreateRoundInviteRequestSchema = z.object({
+  inviteePlayerId: UuidSchema,
+  expiresAt: TimestampSchema,
+  idempotencyKey: IdempotencyKeySchema,
+});
+
+export const RoundInviteReceiptSchema = z.object({
+  inviteId: UuidSchema,
+  roundId: UuidSchema,
+  inviteePlayerId: UuidSchema,
+  expiresAt: TimestampSchema,
+  createdAt: TimestampSchema,
+});
+
+export const ForfeitRoundRequestSchema = z.object({
+  reason: z.enum(['player_request', 'safety', 'connectivity']),
+  idempotencyKey: IdempotencyKeySchema,
+});
+
+export const RoundForfeitReceiptSchema = z.object({
+  roundId: UuidSchema,
+  playerId: UuidSchema,
+  reason: z.enum(['player_request', 'safety', 'connectivity']),
+  forfeitedAt: TimestampSchema,
 });
 
 export const ParticipantSchema = z.object({
@@ -170,6 +221,18 @@ export const AbuseReportReceiptSchema = z.object({
   receivedAt: TimestampSchema,
 });
 
+export const CreateSafetyBlockRequestSchema = z.object({
+  blockedPlayerId: UuidSchema,
+  idempotencyKey: IdempotencyKeySchema,
+});
+
+export const SafetyBlockReceiptSchema = z.object({
+  blockId: UuidSchema,
+  blockerPlayerId: UuidSchema,
+  blockedPlayerId: UuidSchema,
+  createdAt: TimestampSchema,
+});
+
 export const DeleteAccountRequestSchema = z.object({
   confirmation: z.literal('DELETE'),
 });
@@ -203,6 +266,18 @@ export const REST_ROUTES = {
     path: '/api/v1/me',
     body: UpdateAccountRequestSchema,
     response: AccountSchema,
+  },
+  setAdultEligibility: {
+    method: 'PUT',
+    path: '/api/v1/me/adult-eligibility',
+    body: SetAdultEligibilityRequestSchema,
+    response: AdultEligibilityReceiptSchema,
+  },
+  withdrawConsent: {
+    method: 'POST',
+    path: '/api/v1/me/consent-withdrawals',
+    body: WithdrawConsentRequestSchema,
+    response: ConsentWithdrawalReceiptSchema,
   },
   deleteMe: {
     method: 'POST',
@@ -253,6 +328,20 @@ export const REST_ROUTES = {
     body: JoinRoundRequestSchema,
     response: ParticipantSchema,
   },
+  createRoundInvite: {
+    method: 'POST',
+    path: '/api/v1/rounds/:roundId/invites',
+    params: RoundPathParamsSchema,
+    body: CreateRoundInviteRequestSchema,
+    response: RoundInviteReceiptSchema,
+  },
+  forfeitRound: {
+    method: 'POST',
+    path: '/api/v1/rounds/:roundId/forfeits',
+    params: RoundPathParamsSchema,
+    body: ForfeitRoundRequestSchema,
+    response: RoundForfeitReceiptSchema,
+  },
   submitLocation: {
     method: 'POST',
     path: '/api/v1/rounds/:roundId/location-samples',
@@ -285,5 +374,11 @@ export const REST_ROUTES = {
     path: '/api/v1/abuse-reports',
     body: ReportPlayerRequestSchema,
     response: AbuseReportReceiptSchema,
+  },
+  createSafetyBlock: {
+    method: 'POST',
+    path: '/api/v1/safety/blocks',
+    body: CreateSafetyBlockRequestSchema,
+    response: SafetyBlockReceiptSchema,
   },
 } as const;

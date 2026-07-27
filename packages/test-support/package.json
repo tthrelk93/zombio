@@ -4,13 +4,20 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./real-services": "./src/real-services.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@zombio/contracts": "workspace:*"
+    "@zombio/contracts": "workspace:*",
+    "pg": "8.22.0",
+    "redis": "6.1.0",
+    "testcontainers": "12.0.4"
+  },
+  "devDependencies": {
+    "@types/pg": "8.20.0"
   }
 }
