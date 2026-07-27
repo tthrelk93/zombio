@@ -49,6 +49,7 @@ export interface AuthStore {
     readonly requestId: string;
   }): Promise<SessionIdentity>;
   rotateRefreshSession(input: {
+    readonly consent: ConsentRequirement;
     readonly currentTokenHash: Uint8Array;
     readonly nextExpiresAt: Date;
     readonly nextTokenHash: Uint8Array;
@@ -168,6 +169,7 @@ export class AuthService {
     const nextRefresh = this.refreshTokens.issue();
     const nextExpiresAt = new Date(now.getTime() + this.refreshLifetimeMs);
     const rotation = await this.store.rotateRefreshSession({
+      consent: this.consent,
       currentTokenHash: this.refreshTokens.hash(input.refreshToken),
       nextExpiresAt,
       nextTokenHash: nextRefresh.hash,

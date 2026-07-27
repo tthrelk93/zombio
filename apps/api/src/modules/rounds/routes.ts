@@ -1,10 +1,12 @@
-import { z } from 'zod';
-
 import {
   ApiErrorSchema,
+  CreateRoundInviteRequestSchema,
+  ForfeitRoundRequestSchema,
   JoinRoundRequestSchema,
   ParticipantSchema,
   REST_ROUTES,
+  RoundForfeitReceiptSchema,
+  RoundInviteReceiptSchema,
   RoundListQuerySchema,
   RoundListSchema,
   RoundPathParamsSchema,
@@ -16,10 +18,6 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { bearerToken, sendApiModuleError } from '../auth/http';
 import type { AuthService } from '../auth/service';
 import type { RoundService } from './service';
-
-const InviteHeadersSchema = z.object({
-  'x-round-invite-code': z.string().min(24).max(256),
-});
 
 export async function registerRoundRoutes(
   server: FastifyInstance,
@@ -72,7 +70,6 @@ export async function registerRoundRoutes(
     {
       schema: {
         body: JoinRoundRequestSchema,
-        headers: InviteHeadersSchema,
         params: RoundPathParamsSchema,
         response: {
           200: ParticipantSchema,
@@ -90,7 +87,66 @@ export async function registerRoundRoutes(
           request.params.roundId,
           principal,
           request.body,
-          request.headers['x-round-invite-code'],
+          request.id,
+        );
+      } catch (error) {
+        return sendApiModuleError(error, reply, request.id);
+      }
+    },
+  );
+
+  app.post(
+    REST_ROUTES.createRoundInvite.path,
+    {
+      schema: {
+        body: CreateRoundInviteRequestSchema,
+        params: RoundPathParamsSchema,
+        response: {
+          201: RoundInviteReceiptSchema,
+          400: ApiErrorSchema,
+          401: ApiErrorSchema,
+          404: ApiErrorSchema,
+          409: ApiErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const principal = await dependencies.auth.authenticateAccessToken(bearerToken(request));
+        const invite = await dependencies.rounds.createInvite(
+          request.params.roundId,
+          principal,
+          request.body,
+          request.id,
+        );
+        return reply.status(201).send(invite);
+      } catch (error) {
+        return sendApiModuleError(error, reply, request.id);
+      }
+    },
+  );
+
+  app.post(
+    REST_ROUTES.forfeitRound.path,
+    {
+      schema: {
+        body: ForfeitRoundRequestSchema,
+        params: RoundPathParamsSchema,
+        response: {
+          200: RoundForfeitReceiptSchema,
+          401: ApiErrorSchema,
+          404: ApiErrorSchema,
+          409: ApiErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const principal = await dependencies.auth.authenticateAccessToken(bearerToken(request));
+        return await dependencies.rounds.forfeitRound(
+          request.params.roundId,
+          principal,
+          request.body,
           request.id,
         );
       } catch (error) {

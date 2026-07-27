@@ -1,6 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
-import type { AccountStatus, ParticipantState, Platform, RoundStatus } from '@zombio/contracts';
+import type {
+  AccountStatus,
+  AdultEligibilityStatus,
+  ParticipantState,
+  Platform,
+  RoundStatus,
+} from '@zombio/contracts';
 import { sql, type Kysely, type Transaction } from 'kysely';
 
 import type { Database } from '../schema';
@@ -13,6 +19,7 @@ export interface ConsentVersions {
 }
 
 export interface AccountView {
+  readonly adultEligibility: AdultEligibilityStatus;
   readonly createdAt: string;
   readonly displayName: string;
   readonly email: string;
@@ -88,14 +95,17 @@ type JoinRoundResult =
         | 'idempotency-conflict'
         | 'invite-invalid'
         | 'not-found'
-        | 'not-joinable';
+        | 'not-joinable'
+        | 'round-forfeited';
     };
 
 interface InviteMetadata {
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly inviteePlayerId: string;
+  readonly inviteId: string;
   readonly kind: 'round-invite';
   readonly roundId: string;
-  readonly usesRemaining: number;
-  readonly revokedAt: string | null;
 }
 
 const JOIN_IDEMPOTENCY_LIFETIME_MS = 24 * 60 * 60_000;
@@ -110,7 +120,10 @@ export class IdentityRoundsRepository {
       readonly termsVersion: string;
     };
     readonly displayName: string;
-    readonly eligibilityPolicyVersion: string;
+    readonly eligibility: {
+      readonly attestedAt: Date;
+      readonly policyVersion: string;
+    };
     readonly email: string;
     readonly now: Date;
     readonly passwordHash: string;
@@ -149,11 +162,20 @@ export class IdentityRoundsRepository {
             terms_version: input.consent.termsVersion,
           })
           .execute();
+        await transaction
+          .insertInto('adult_eligibility_decisions')
+          .values({
+            account_id: inserted.id,
+            attested_at: input.eligibility.attestedAt,
+            policy_version: input.eligibility.policyVersion,
+            status: 'eligible',
+          })
+          .execute();
         await this.insertAudit(transaction, {
           action: 'eligibility.adult_verified',
           actorId: inserted.id,
           actorType: 'account',
-          context: { policyVersion: input.eligibilityPolicyVersion },
+          context: { policyVersion: input.eligibility.policyVersion },
           now: input.now,
           outcome: 'accepted',
           requestId: input.requestId,
@@ -176,6 +198,7 @@ export class IdentityRoundsRepository {
         });
 
         return {
+          adultEligibility: 'eligible',
           createdAt: databaseDate(inserted.created_at).toISOString(),
           displayName: player.display_name,
           email: inserted.email,
@@ -206,7 +229,8 @@ export class IdentityRoundsRepository {
       .where('accounts.id', '=', accountId)
       .where('accounts.status', '!=', 'deleted')
       .executeTakeFirst();
-    return account === undefined ? null : mapAccount(account);
+    if (account === undefined) return null;
+    return mapAccount(account, await this.getAdultEligibilityStatus(this.database, accountId));
   }
 
   async updateDisplayName(
@@ -381,9 +405,19 @@ export class IdentityRoundsRepository {
 
   async withdrawConsent(input: {
     readonly accountId: string;
+    readonly consent: 'location_processing' | 'privacy' | 'terms';
+    readonly idempotencyKey: string;
     readonly now: Date;
+    readonly reason?: string;
     readonly requestId: string;
-  }): Promise<{ readonly withdrawnAt: Date } | null> {
+  }): Promise<
+    | {
+        readonly consent: 'location_processing' | 'privacy' | 'terms';
+        readonly kind: 'withdrawn';
+        readonly withdrawnAt: Date;
+      }
+    | { readonly kind: 'idempotency-conflict' | 'not-found' }
+  > {
     return this.database.transaction().execute(async (transaction) => {
       const account = await transaction
         .selectFrom('accounts')
@@ -391,18 +425,36 @@ export class IdentityRoundsRepository {
         .where('id', '=', input.accountId)
         .forUpdate()
         .executeTakeFirst();
-      if (account === undefined || account.status === 'deleted') return null;
+      if (account === undefined || account.status === 'deleted') return { kind: 'not-found' };
 
       const existing = await transaction
-        .selectFrom('security_audits')
-        .select(['occurred_at'])
-        .where('actor_id', '=', input.accountId)
-        .where('action', '=', 'consent.withdrawn')
-        .where('request_id', '=', input.requestId)
+        .selectFrom('consent_withdrawals')
+        .select(['consent', 'reason', 'withdrawn_at'])
+        .where('account_id', '=', input.accountId)
+        .where('idempotency_key', '=', input.idempotencyKey)
         .executeTakeFirst();
       if (existing !== undefined) {
-        return { withdrawnAt: databaseDate(existing.occurred_at) };
+        if (existing.consent !== input.consent || existing.reason !== (input.reason ?? null)) {
+          return { kind: 'idempotency-conflict' };
+        }
+        return {
+          consent: existing.consent,
+          kind: 'withdrawn',
+          withdrawnAt: databaseDate(existing.withdrawn_at),
+        };
       }
+
+      const withdrawal = await transaction
+        .insertInto('consent_withdrawals')
+        .values({
+          account_id: input.accountId,
+          consent: input.consent,
+          idempotency_key: input.idempotencyKey,
+          reason: input.reason ?? null,
+          withdrawn_at: input.now,
+        })
+        .returning(['consent', 'withdrawn_at'])
+        .executeTakeFirstOrThrow();
 
       await transaction
         .updateTable('auth_sessions')
@@ -414,14 +466,18 @@ export class IdentityRoundsRepository {
         action: 'consent.withdrawn',
         actorId: input.accountId,
         actorType: 'account',
-        context: {},
+        context: { consent: input.consent },
         now: input.now,
         outcome: 'accepted',
         requestId: input.requestId,
         subjectId: input.accountId,
         subjectType: 'account',
       });
-      return { withdrawnAt: input.now };
+      return {
+        consent: withdrawal.consent,
+        kind: 'withdrawn',
+        withdrawnAt: databaseDate(withdrawal.withdrawn_at),
+      };
     });
   }
 
@@ -504,6 +560,7 @@ export class IdentityRoundsRepository {
   }
 
   async rotateRefreshSession(input: {
+    readonly consent: ConsentVersions;
     readonly currentTokenHash: Uint8Array;
     readonly nextExpiresAt: Date;
     readonly nextTokenHash: Uint8Array;
@@ -526,6 +583,37 @@ export class IdentityRoundsRepository {
         .forUpdate()
         .executeTakeFirst();
       if (current === undefined) return { kind: 'invalid' };
+
+      const access = await this.getAccountAccessState(
+        transaction,
+        current.account_id,
+        input.consent,
+      );
+      if (
+        access === null ||
+        access.accountStatus !== 'active' ||
+        !access.adultEligible ||
+        !access.currentConsent
+      ) {
+        await transaction
+          .updateTable('auth_sessions')
+          .set({ revoked_at: input.now })
+          .where('account_id', '=', current.account_id)
+          .where('revoked_at', 'is', null)
+          .execute();
+        await this.insertAudit(transaction, {
+          action: 'session.refresh_access_revoked',
+          actorId: current.account_id,
+          actorType: 'account',
+          context: {},
+          now: input.now,
+          outcome: 'rejected',
+          requestId: input.requestId,
+          subjectId: current.id,
+          subjectType: 'auth_session',
+        });
+        return { kind: 'invalid' };
+      }
 
       if (current.revoked_at !== null) {
         await transaction
@@ -720,7 +808,9 @@ export class IdentityRoundsRepository {
       .limit(input.limit + 1)
       .execute();
     const selected = rows.slice(0, input.limit);
-    const rounds = await Promise.all(selected.map((round) => this.mapRoundSummary(this.database, round)));
+    const rounds = await Promise.all(
+      selected.map((round) => this.mapRoundSummary(this.database, round)),
+    );
     const last = selected.at(-1);
     return {
       page: {
@@ -747,23 +837,40 @@ export class IdentityRoundsRepository {
       .where('round_id', '=', roundId)
       .where('player_id', '=', playerId)
       .executeTakeFirst();
+    const forfeit =
+      participant === undefined
+        ? undefined
+        : await this.database
+            .selectFrom('round_forfeits')
+            .select(['id'])
+            .where('participant_id', '=', participant.id)
+            .executeTakeFirst();
     return {
       revision: Number(round.event_revision),
       round: await this.mapRoundSummary(this.database, round),
-      self: participant === undefined ? null : await this.mapParticipant(this.database, participant),
+      self:
+        participant === undefined || forfeit !== undefined
+          ? null
+          : await this.mapParticipant(this.database, participant),
       winnerPlayerId: round.winner_player_id,
     };
   }
 
   async createRoundInvite(input: {
-    readonly codeHash: Uint8Array;
     readonly creatorAccountId: string;
     readonly expiresAt: Date;
+    readonly idempotencyKey: string;
+    readonly inviteePlayerId: string;
     readonly inviteId: string;
     readonly now: Date;
+    readonly requestId: string;
     readonly roundId: string;
-    readonly uses: number;
-  }): Promise<{ readonly kind: 'created' | 'not-found' | 'not-scheduled' }> {
+  }): Promise<
+    | { readonly invite: InviteMetadata; readonly kind: 'created' }
+    | {
+        readonly kind: 'idempotency-conflict' | 'invitee-not-found' | 'not-found' | 'not-scheduled';
+      }
+  > {
     return this.database.transaction().execute(async (transaction) => {
       const round = await transaction
         .selectFrom('rounds')
@@ -774,35 +881,71 @@ export class IdentityRoundsRepository {
       if (round === undefined) return { kind: 'not-found' } as const;
       if (round.status !== 'scheduled') return { kind: 'not-scheduled' } as const;
 
+      const invitee = await transaction
+        .selectFrom('players')
+        .select(['id'])
+        .where('id', '=', input.inviteePlayerId)
+        .executeTakeFirst();
+      if (invitee === undefined) return { kind: 'invitee-not-found' } as const;
+
+      const scope = inviteScope(input.roundId, input.inviteePlayerId);
+      const requestHash = hashInviteRequest(input.roundId, input.inviteePlayerId, input.expiresAt);
+      const previous = await transaction
+        .selectFrom('idempotency_records')
+        .select(['request_hash', 'response_body', 'scope'])
+        .where('account_id', '=', input.creatorAccountId)
+        .where('scope', 'like', `${inviteScopePrefix(input.roundId)}%`)
+        .where('idempotency_key', '=', input.idempotencyKey)
+        .forUpdate()
+        .executeTakeFirst();
+      if (previous !== undefined) {
+        const invite = readInviteMetadata(previous.response_body);
+        if (
+          previous.scope !== scope ||
+          !equalBytes(previous.request_hash, requestHash) ||
+          invite === null
+        ) {
+          return { kind: 'idempotency-conflict' } as const;
+        }
+        return { invite, kind: 'created' } as const;
+      }
+
+      const invite = {
+        createdAt: input.now.toISOString(),
+        expiresAt: input.expiresAt.toISOString(),
+        inviteePlayerId: input.inviteePlayerId,
+        inviteId: input.inviteId,
+        kind: 'round-invite',
+        roundId: input.roundId,
+      } satisfies InviteMetadata;
+
       await transaction
         .insertInto('idempotency_records')
         .values({
           account_id: input.creatorAccountId,
           expires_at: input.expiresAt,
-          idempotency_key: input.inviteId,
-          request_hash: input.codeHash,
-          response_body: {
-            kind: 'round-invite',
-            revokedAt: null,
-            roundId: input.roundId,
-            usesRemaining: input.uses,
-          },
-          response_status: null,
-          scope: inviteScope(input.roundId),
+          idempotency_key: input.idempotencyKey,
+          request_hash: requestHash,
+          response_body: invite,
+          response_status: 201,
+          scope,
         })
         .execute();
       await this.insertAudit(transaction, {
         action: 'round.invite_created',
         actorId: input.creatorAccountId,
-        actorType: 'service',
-        context: { expiresAt: input.expiresAt.toISOString(), uses: input.uses },
+        actorType: 'account',
+        context: {
+          expiresAt: input.expiresAt.toISOString(),
+          inviteePlayerId: input.inviteePlayerId,
+        },
         now: input.now,
         outcome: 'accepted',
-        requestId: input.inviteId,
+        requestId: input.requestId,
         subjectId: input.roundId,
         subjectType: 'round',
       });
-      return { kind: 'created' };
+      return { invite, kind: 'created' };
     });
   }
 
@@ -810,13 +953,21 @@ export class IdentityRoundsRepository {
     readonly accountId: string;
     readonly consent: ConsentVersions;
     readonly idempotencyKey: string;
-    readonly inviteCodeHash: Uint8Array;
     readonly now: Date;
     readonly playerId: string;
     readonly requestId: string;
     readonly roundId: string;
   }): Promise<JoinRoundResult> {
     return this.database.transaction().execute(async (transaction) => {
+      const priorForfeit = await transaction
+        .selectFrom('round_forfeits')
+        .innerJoin('round_participants', 'round_participants.id', 'round_forfeits.participant_id')
+        .select(['round_forfeits.id'])
+        .where('round_participants.round_id', '=', input.roundId)
+        .where('round_participants.player_id', '=', input.playerId)
+        .executeTakeFirst();
+      if (priorForfeit !== undefined) return { kind: 'round-forfeited' };
+
       const scope = joinScope(input.roundId);
       const requestHash = hashJoinRequest(input.roundId, input.playerId);
       const previous = await transaction
@@ -832,7 +983,9 @@ export class IdentityRoundsRepository {
           return { kind: 'idempotency-conflict' };
         }
         const participant = await this.findParticipant(transaction, input.roundId, input.playerId);
-        return participant === null ? { kind: 'idempotency-conflict' } : { kind: 'joined', participant };
+        return participant === null
+          ? { kind: 'idempotency-conflict' }
+          : { kind: 'joined', participant };
       }
 
       const round = await transaction
@@ -862,10 +1015,10 @@ export class IdentityRoundsRepository {
 
       const invite = await transaction
         .selectFrom('idempotency_records')
-        .select(['account_id', 'idempotency_key', 'response_body'])
-        .where('scope', '=', inviteScope(input.roundId))
-        .where('request_hash', '=', input.inviteCodeHash)
+        .select(['response_body'])
+        .where('scope', '=', inviteScope(input.roundId, input.playerId))
         .where('expires_at', '>', input.now)
+        .orderBy('created_at', 'desc')
         .forUpdate()
         .executeTakeFirst();
       const metadata = invite === undefined ? null : readInviteMetadata(invite.response_body);
@@ -873,8 +1026,7 @@ export class IdentityRoundsRepository {
         invite === undefined ||
         metadata === null ||
         metadata.roundId !== input.roundId ||
-        metadata.revokedAt !== null ||
-        metadata.usesRemaining < 1
+        metadata.inviteePlayerId !== input.playerId
       ) {
         return { kind: 'invite-invalid' };
       }
@@ -900,20 +1052,6 @@ export class IdentityRoundsRepository {
         .executeTakeFirstOrThrow();
       const mappedParticipant = await this.mapParticipant(transaction, participant);
 
-      const usesRemaining = metadata.usesRemaining - 1;
-      await transaction
-        .updateTable('idempotency_records')
-        .set({
-          response_body: {
-            ...metadata,
-            revokedAt: usesRemaining === 0 ? input.now.toISOString() : null,
-            usesRemaining,
-          },
-        })
-        .where('account_id', '=', invite.account_id)
-        .where('scope', '=', inviteScope(input.roundId))
-        .where('idempotency_key', '=', invite.idempotency_key)
-        .execute();
       await this.insertJoinIdempotency(transaction, input, scope, requestHash, mappedParticipant);
 
       const revision = await this.nextRoundRevision(transaction, input.roundId, input.now);
@@ -946,6 +1084,116 @@ export class IdentityRoundsRepository {
     });
   }
 
+  async forfeitRound(input: {
+    readonly accountId: string;
+    readonly idempotencyKey: string;
+    readonly now: Date;
+    readonly playerId: string;
+    readonly reason: 'connectivity' | 'player_request' | 'safety';
+    readonly requestId: string;
+    readonly roundId: string;
+  }): Promise<
+    | {
+        readonly forfeit: {
+          readonly forfeitedAt: string;
+          readonly playerId: string;
+          readonly reason: 'connectivity' | 'player_request' | 'safety';
+          readonly roundId: string;
+        };
+        readonly kind: 'forfeited';
+      }
+    | {
+        readonly kind: 'idempotency-conflict' | 'not-active' | 'not-found' | 'not-participant';
+      }
+  > {
+    return this.database.transaction().execute(async (transaction) => {
+      const round = await transaction
+        .selectFrom('rounds')
+        .select(['id', 'status'])
+        .where('id', '=', input.roundId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (round === undefined) return { kind: 'not-found' } as const;
+      if (round.status !== 'scheduled' && round.status !== 'active') {
+        return { kind: 'not-active' } as const;
+      }
+
+      const participant = await transaction
+        .selectFrom('round_participants')
+        .select(['id', 'player_id'])
+        .where('round_id', '=', input.roundId)
+        .where('player_id', '=', input.playerId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (participant === undefined) return { kind: 'not-participant' } as const;
+
+      const existing = await transaction
+        .selectFrom('round_forfeits')
+        .select(['forfeited_at', 'idempotency_key', 'reason'])
+        .where('participant_id', '=', participant.id)
+        .executeTakeFirst();
+      if (existing !== undefined) {
+        if (existing.idempotency_key !== input.idempotencyKey || existing.reason !== input.reason) {
+          return { kind: 'idempotency-conflict' } as const;
+        }
+        return {
+          forfeit: {
+            forfeitedAt: databaseDate(existing.forfeited_at).toISOString(),
+            playerId: participant.player_id,
+            reason: existing.reason,
+            roundId: input.roundId,
+          },
+          kind: 'forfeited',
+        } as const;
+      }
+
+      const inserted = await transaction
+        .insertInto('round_forfeits')
+        .values({
+          idempotency_key: input.idempotencyKey,
+          participant_id: participant.id,
+          reason: input.reason,
+        })
+        .returning(['forfeited_at', 'reason'])
+        .executeTakeFirstOrThrow();
+      const revision = await this.nextRoundRevision(transaction, input.roundId, input.now);
+      await transaction
+        .insertInto('round_events')
+        .values({
+          actor_participant_id: participant.id,
+          event_type: 'round.participant_forfeited',
+          infection_attempt_id: null,
+          occurred_at: input.now,
+          payload: { reason: input.reason },
+          request_id: input.requestId,
+          revision,
+          round_id: input.roundId,
+          subject_participant_id: participant.id,
+        })
+        .execute();
+      await this.insertAudit(transaction, {
+        action: 'round.forfeit',
+        actorId: input.accountId,
+        actorType: 'account',
+        context: { reason: input.reason },
+        now: input.now,
+        outcome: 'accepted',
+        requestId: input.requestId,
+        subjectId: input.roundId,
+        subjectType: 'round',
+      });
+      return {
+        forfeit: {
+          forfeitedAt: databaseDate(inserted.forfeited_at).toISOString(),
+          playerId: participant.player_id,
+          reason: inserted.reason,
+          roundId: input.roundId,
+        },
+        kind: 'forfeited',
+      } as const;
+    });
+  }
+
   async startScheduledRound(input: {
     readonly consent: ConsentVersions;
     readonly now: Date;
@@ -973,12 +1221,14 @@ export class IdentityRoundsRepository {
       const participants = await transaction
         .selectFrom('round_participants')
         .innerJoin('players', 'players.id', 'round_participants.player_id')
-        .select(['round_participants.id', 'players.account_id'])
+        .leftJoin('round_forfeits', 'round_forfeits.participant_id', 'round_participants.id')
+        .select(['round_forfeits.id as forfeit_id', 'round_participants.id', 'players.account_id'])
         .where('round_participants.round_id', '=', input.roundId)
         .forUpdate()
         .execute();
       const eligibleIds: string[] = [];
       for (const participant of participants) {
+        if (participant.forfeit_id !== null) continue;
         const access = await this.getAccountAccessState(
           transaction,
           participant.account_id,
@@ -995,6 +1245,7 @@ export class IdentityRoundsRepository {
       }
 
       const ineligibleIds = participants
+        .filter((participant) => participant.forfeit_id === null)
         .map((participant) => participant.id)
         .filter((participantId) => !eligibleIds.includes(participantId));
       if (ineligibleIds.length > 0) {
@@ -1103,32 +1354,44 @@ export class IdentityRoundsRepository {
         .orderBy('recorded_at', 'desc')
         .executeTakeFirst(),
       executor
-        .selectFrom('security_audits')
-        .select(['occurred_at'])
-        .where('actor_id', '=', accountId)
-        .where('action', '=', 'consent.withdrawn')
-        .where('outcome', '=', 'accepted')
-        .orderBy('occurred_at', 'desc')
+        .selectFrom('consent_withdrawals')
+        .select(['withdrawn_at'])
+        .where('account_id', '=', accountId)
+        .orderBy('withdrawn_at', 'desc')
         .executeTakeFirst(),
       executor
-        .selectFrom('security_audits')
-        .select(['id'])
-        .where('actor_id', '=', accountId)
-        .where('action', '=', 'eligibility.adult_verified')
-        .where('outcome', '=', 'accepted')
+        .selectFrom('adult_eligibility_decisions')
+        .select(['status'])
+        .where('account_id', '=', accountId)
+        .orderBy('recorded_at', 'desc')
+        .orderBy('id', 'desc')
         .executeTakeFirst(),
     ]);
     if (account === undefined) return null;
 
     return {
       accountStatus: account.status,
-      adultEligible: eligibility !== undefined,
+      adultEligible: eligibility?.status === 'eligible',
       currentConsent:
         acceptedConsent !== undefined &&
         (withdrawal === undefined ||
-          databaseDate(withdrawal.occurred_at).getTime() <
+          databaseDate(withdrawal.withdrawn_at).getTime() <
             databaseDate(acceptedConsent.recorded_at).getTime()),
     };
+  }
+
+  private async getAdultEligibilityStatus(
+    executor: DatabaseExecutor,
+    accountId: string,
+  ): Promise<AdultEligibilityStatus> {
+    const decision = await executor
+      .selectFrom('adult_eligibility_decisions')
+      .select(['status'])
+      .where('account_id', '=', accountId)
+      .orderBy('recorded_at', 'desc')
+      .orderBy('id', 'desc')
+      .executeTakeFirst();
+    return decision?.status ?? 'unverified';
   }
 
   private async mapRoundSummary(
@@ -1143,8 +1406,10 @@ export class IdentityRoundsRepository {
   ): Promise<RoundSummaryView> {
     const participants = await executor
       .selectFrom('round_participants')
-      .select(['state'])
+      .leftJoin('round_forfeits', 'round_forfeits.participant_id', 'round_participants.id')
+      .select(['round_participants.state'])
       .where('round_id', '=', round.id)
+      .where('round_forfeits.id', 'is', null)
       .execute();
     return {
       endedAt: round.ended_at?.toISOString() ?? null,
@@ -1154,8 +1419,9 @@ export class IdentityRoundsRepository {
       startsAt: round.starts_at.toISOString(),
       status: round.status,
       survivorCount: participants.filter((participant) => participant.state === 'survivor').length,
-      zombieCount: participants.filter((participant) =>
-        participant.state === 'zombie_active' || participant.state === 'zombie_incubating',
+      zombieCount: participants.filter(
+        (participant) =>
+          participant.state === 'zombie_active' || participant.state === 'zombie_incubating',
       ).length,
     };
   }
@@ -1265,8 +1531,8 @@ export class IdentityRoundsRepository {
         action: input.action,
         actor_id: input.actorId,
         actor_type: input.actorType,
-        context: input.context,
         outcome: input.outcome,
+        redacted_context: input.context,
         request_id: input.requestId,
         subject_id: input.subjectId,
         subject_type: input.subjectType,
@@ -1275,14 +1541,18 @@ export class IdentityRoundsRepository {
   }
 }
 
-function mapAccount(account: {
-  readonly created_at: unknown;
-  readonly display_name: string;
-  readonly email: string;
-  readonly id: string;
-  readonly status: AccountStatus;
-}): AccountView {
+function mapAccount(
+  account: {
+    readonly created_at: unknown;
+    readonly display_name: string;
+    readonly email: string;
+    readonly id: string;
+    readonly status: AccountStatus;
+  },
+  adultEligibility: AdultEligibilityStatus,
+): AccountView {
   return {
+    adultEligibility,
     createdAt: databaseDate(account.created_at).toISOString(),
     displayName: account.display_name,
     email: account.email,
@@ -1297,8 +1567,12 @@ function isUniqueViolation(error: unknown, constraint: string): boolean {
   return candidate.code === '23505' && candidate.constraint === constraint;
 }
 
-function inviteScope(roundId: string): string {
-  return `round-invite:${roundId}`;
+function inviteScope(roundId: string, inviteePlayerId: string): string {
+  return `${inviteScopePrefix(roundId)}${inviteePlayerId}`;
+}
+
+function inviteScopePrefix(roundId: string): string {
+  return `round-invite:${roundId}:`;
 }
 
 function joinScope(roundId: string): string {
@@ -1307,6 +1581,12 @@ function joinScope(roundId: string): string {
 
 function hashJoinRequest(roundId: string, playerId: string): Uint8Array {
   return createHash('sha256').update(`${roundId}\u0000${playerId}`, 'utf8').digest();
+}
+
+function hashInviteRequest(roundId: string, inviteePlayerId: string, expiresAt: Date): Uint8Array {
+  return createHash('sha256')
+    .update(`${roundId}\u0000${inviteePlayerId}\u0000${expiresAt.toISOString()}`, 'utf8')
+    .digest();
 }
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
@@ -1318,17 +1598,23 @@ function readInviteMetadata(value: unknown): InviteMetadata | null {
   const candidate = value as Record<string, unknown>;
   if (
     candidate.kind !== 'round-invite' ||
+    typeof candidate.createdAt !== 'string' ||
+    typeof candidate.expiresAt !== 'string' ||
+    typeof candidate.inviteePlayerId !== 'string' ||
+    typeof candidate.inviteId !== 'string' ||
     typeof candidate.roundId !== 'string' ||
-    !Number.isSafeInteger(candidate.usesRemaining) ||
-    (candidate.revokedAt !== null && typeof candidate.revokedAt !== 'string')
+    !Number.isFinite(new Date(candidate.createdAt).getTime()) ||
+    !Number.isFinite(new Date(candidate.expiresAt).getTime())
   ) {
     return null;
   }
   return {
+    createdAt: candidate.createdAt,
+    expiresAt: candidate.expiresAt,
+    inviteePlayerId: candidate.inviteePlayerId,
+    inviteId: candidate.inviteId,
     kind: 'round-invite',
-    revokedAt: candidate.revokedAt as string | null,
     roundId: candidate.roundId,
-    usesRemaining: candidate.usesRemaining as number,
   };
 }
 
