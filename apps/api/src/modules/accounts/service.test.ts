@@ -73,13 +73,11 @@ describe('AccountService', () => {
       { clock: new ManualClock(), eligibility, passwords, pushTokens, store },
       { consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' } },
     );
-    const evidence = {
-      birthDate: '1990-02-03',
-      identityDocument: 'must-never-be-stored',
-    };
+    const adultEligibilityToken = 'adult-eligibility-token-0001';
 
     await service.createAccount(
       {
+        adultEligibilityToken,
         consent: {
           locationProcessingAcceptedAt: '2025-12-31T23:59:00.000Z',
           privacyVersion: 'privacy-v1',
@@ -89,16 +87,18 @@ describe('AccountService', () => {
         email: 'Morgan@Example.COM',
         password: 'correct horse battery staple',
       },
-      evidence,
       'request-1',
     );
 
-    expect(eligibility.verify).toHaveBeenCalledWith(evidence, new Date('2026-01-01T00:00:00.000Z'));
+    expect(eligibility.verify).toHaveBeenCalledWith(
+      adultEligibilityToken,
+      new Date('2026-01-01T00:00:00.000Z'),
+    );
     expect(persisted?.eligibility.policyVersion).toBe('adult-v2');
     expect(persisted?.email).toBe('morgan@example.com');
     expect(persisted?.displayName).toBe('Morgan');
-    expect(JSON.stringify(persisted)).not.toContain('1990-02-03');
-    expect(JSON.stringify(persisted)).not.toContain('must-never-be-stored');
+    expect(JSON.stringify(persisted)).not.toContain(adultEligibilityToken);
+    expect(JSON.stringify(persisted)).not.toContain('dateOfBirth');
   });
 
   it('rejects stale consent before hashing or persistence', async () => {
@@ -127,6 +127,7 @@ describe('AccountService', () => {
     await expect(
       service.createAccount(
         {
+          adultEligibilityToken: 'adult-eligibility-token-0002',
           consent: {
             locationProcessingAcceptedAt: '2025-12-31T23:59:00.000Z',
             privacyVersion: 'privacy-v1',
@@ -136,7 +137,6 @@ describe('AccountService', () => {
           email: 'morgan@example.com',
           password: 'correct horse battery staple',
         },
-        'eligibility-token',
         'request-2',
       ),
     ).rejects.toMatchObject({ code: 'CONSENT_REQUIRED' } satisfies Partial<ApiModuleError>);

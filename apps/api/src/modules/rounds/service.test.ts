@@ -60,7 +60,7 @@ function roundStore(): RoundStore {
 }
 
 describe('RoundService', () => {
-  it('joins only when the durable invite lookup accepts the authenticated player', async () => {
+  it('passes the body invite code to the durable invite lookup for the authenticated player', async () => {
     const store = roundStore();
     const service = new RoundService(
       { clock: new ManualClock(), store },
@@ -70,13 +70,17 @@ describe('RoundService', () => {
     await service.joinRound(
       ROUND_ID,
       PRINCIPAL,
-      { idempotencyKey: 'idempotency-key-0001' },
+      { idempotencyKey: 'idempotency-key-0001', inviteCode: 'round-invite-code-0001' },
       'join-request',
     );
 
     const stored = vi.mocked(store.joinRound).mock.calls[0]?.[0];
-    expect(stored).toMatchObject({ accountId: ACCOUNT_ID, playerId: PLAYER_ID, roundId: ROUND_ID });
-    expect(stored).not.toHaveProperty('inviteCode');
+    expect(stored).toMatchObject({
+      accountId: ACCOUNT_ID,
+      inviteCode: 'round-invite-code-0001',
+      playerId: PLAYER_ID,
+      roundId: ROUND_ID,
+    });
   });
 
   it('creates a player-bound invite using the contract idempotency key', async () => {

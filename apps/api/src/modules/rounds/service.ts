@@ -100,6 +100,7 @@ export interface RoundStore {
     readonly accountId: string;
     readonly consent: ConsentRequirement;
     readonly idempotencyKey: string;
+    readonly inviteCode: string;
     readonly now: Date;
     readonly playerId: string;
     readonly requestId: string;
@@ -172,13 +173,14 @@ export class RoundService {
   async joinRound(
     roundId: string,
     principal: SessionPrincipal,
-    input: { readonly idempotencyKey: string },
+    input: { readonly idempotencyKey: string; readonly inviteCode: string },
     requestId: string,
   ): Promise<ParticipantView> {
     const result = await this.store.joinRound({
       accountId: principal.accountId,
       consent: this.consent,
       idempotencyKey: input.idempotencyKey,
+      inviteCode: input.inviteCode,
       now: this.clock.now(),
       playerId: principal.playerId,
       requestId,
