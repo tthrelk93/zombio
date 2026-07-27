@@ -953,6 +953,7 @@ export class IdentityRoundsRepository {
     readonly accountId: string;
     readonly consent: ConsentVersions;
     readonly idempotencyKey: string;
+    readonly inviteCode: string;
     readonly now: Date;
     readonly playerId: string;
     readonly requestId: string;
@@ -969,7 +970,7 @@ export class IdentityRoundsRepository {
       if (priorForfeit !== undefined) return { kind: 'round-forfeited' };
 
       const scope = joinScope(input.roundId);
-      const requestHash = hashJoinRequest(input.roundId, input.playerId);
+      const requestHash = hashJoinRequest(input.roundId, input.playerId, input.inviteCode);
       const previous = await transaction
         .selectFrom('idempotency_records')
         .select(['request_hash'])
@@ -1026,7 +1027,8 @@ export class IdentityRoundsRepository {
         invite === undefined ||
         metadata === null ||
         metadata.roundId !== input.roundId ||
-        metadata.inviteePlayerId !== input.playerId
+        metadata.inviteePlayerId !== input.playerId ||
+        metadata.inviteId !== input.inviteCode
       ) {
         return { kind: 'invite-invalid' };
       }
@@ -1579,8 +1581,10 @@ function joinScope(roundId: string): string {
   return `round-join:${roundId}`;
 }
 
-function hashJoinRequest(roundId: string, playerId: string): Uint8Array {
-  return createHash('sha256').update(`${roundId}\u0000${playerId}`, 'utf8').digest();
+function hashJoinRequest(roundId: string, playerId: string, inviteCode: string): Uint8Array {
+  return createHash('sha256')
+    .update(`${roundId}\u0000${playerId}\u0000${inviteCode}`, 'utf8')
+    .digest();
 }
 
 function hashInviteRequest(roundId: string, inviteePlayerId: string, expiresAt: Date): Uint8Array {

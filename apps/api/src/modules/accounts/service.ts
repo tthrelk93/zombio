@@ -29,6 +29,7 @@ export interface ConsentSubmission {
 }
 
 export interface CreateAccountInput {
+  readonly adultEligibilityToken: string;
   readonly consent: ConsentSubmission;
   readonly displayName: string;
   readonly email: string;
@@ -182,12 +183,11 @@ export class AccountService {
 
   async createAccount(
     input: CreateAccountInput,
-    eligibilityEvidence: unknown,
     requestId: string,
   ): Promise<AccountView> {
     const now = this.clock.now();
     this.assertCurrentConsent(input.consent, now);
-    const decision = await this.eligibility.verify(eligibilityEvidence, now);
+    const decision = await this.eligibility.verify(input.adultEligibilityToken, now);
     if (!decision.eligible) {
       throw new ApiModuleError('ACCOUNT_DISABLED', 'Players must be at least 18 years old', 403);
     }

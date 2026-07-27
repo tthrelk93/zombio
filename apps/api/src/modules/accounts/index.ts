@@ -1,5 +1,6 @@
 export { registerAccountRoutes } from './routes';
 export {
+  ADULT_ELIGIBILITY_PROOF_MAX_LIFETIME_MS,
   AdultEligibilityProofService,
   InMemoryEligibilityProofReplayGuard,
   type AdultEligibilityProofInput,

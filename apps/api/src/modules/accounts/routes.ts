@@ -23,10 +23,6 @@ import type { AuthService } from '../auth/service';
 import { bearerToken, sendApiModuleError } from '../auth/http';
 import type { AccountService } from './service';
 
-const EligibilityHeadersSchema = z.object({
-  'x-adult-eligibility-token': z.string().min(16).max(4096),
-});
-
 const AdultEligibilityProofRequestSchema = SetAdultEligibilityRequestSchema.extend({
   dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
@@ -52,7 +48,7 @@ export async function registerAccountRoutes(
     async (request, reply) => {
       try {
         const proof = await dependencies.accounts.issueEligibilityProof(request.body);
-        return reply.header('x-adult-eligibility-token', proof.token).send(proof.receipt);
+        return proof.receipt;
       } catch (error) {
         return sendApiModuleError(error, reply, request.id);
       }
@@ -64,7 +60,6 @@ export async function registerAccountRoutes(
     {
       schema: {
         body: CreateAccountRequestSchema,
-        headers: EligibilityHeadersSchema,
         response: {
           201: AccountSchema,
           400: ApiErrorSchema,
@@ -75,11 +70,7 @@ export async function registerAccountRoutes(
     },
     async (request, reply) => {
       try {
-        const account = await dependencies.accounts.createAccount(
-          request.body,
-          request.headers['x-adult-eligibility-token'],
-          request.id,
-        );
+        const account = await dependencies.accounts.createAccount(request.body, request.id);
         return reply.status(201).send(account);
       } catch (error) {
         return sendApiModuleError(error, reply, request.id);
