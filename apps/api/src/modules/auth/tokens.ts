@@ -85,9 +85,14 @@ export class AccessTokenSigner {
 
       return { accountId, playerId, sessionId, tokenId: jti };
     } catch (error) {
-      throw new ApiModuleError('AUTH_TOKEN_EXPIRED', 'The access token is invalid or expired', 401, {
-        cause: error,
-      });
+      throw new ApiModuleError(
+        'AUTH_TOKEN_EXPIRED',
+        'The access token is invalid or expired',
+        401,
+        {
+          cause: error,
+        },
+      );
     }
   }
 }

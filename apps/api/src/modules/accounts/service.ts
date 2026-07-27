@@ -1,12 +1,20 @@
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 
-import type { AccountStatus, Platform } from '@zombio/contracts';
+import type { AccountStatus, AdultEligibilityStatus, Platform } from '@zombio/contracts';
 
 import { ApiModuleError } from '../auth/errors';
 import type { PasswordHasher } from '../auth/password';
 import type { Clock } from '../auth/tokens';
+import type {
+  AdultEligibilityProofInput,
+  AdultEligibilityVerifier,
+  IssuedAdultEligibilityProof,
+} from './eligibility';
+
+export type { AdultEligibilityVerifier, EligibilityDecision } from './eligibility';
 
 export interface AccountView {
+  readonly adultEligibility: AdultEligibilityStatus;
   readonly createdAt: string;
   readonly displayName: string;
   readonly email: string;
@@ -25,15 +33,6 @@ export interface CreateAccountInput {
   readonly displayName: string;
   readonly email: string;
   readonly password: string;
-}
-
-export interface EligibilityDecision {
-  readonly eligible: boolean;
-  readonly policyVersion: string;
-}
-
-export interface AdultEligibilityVerifier {
-  verify(evidence: unknown, evaluatedAt: Date): Promise<EligibilityDecision>;
 }
 
 export interface CurrentConsentPolicy {
@@ -89,8 +88,7 @@ export class AesGcmPushTokenProtector implements PushTokenProtector {
 }
 
 export type CreateAccountStoreResult =
-  | { readonly kind: 'created'; readonly account: AccountView }
-  | { readonly kind: 'email-conflict' };
+  { readonly kind: 'created'; readonly account: AccountView } | { readonly kind: 'email-conflict' };
 
 export type DeviceRegistrationStoreResult =
   | { readonly kind: 'registered'; readonly registration: DeviceRegistrationView }
@@ -100,7 +98,10 @@ export interface AccountStore {
   createAccount(input: {
     readonly consent: ConsentSubmission;
     readonly displayName: string;
-    readonly eligibilityPolicyVersion: string;
+    readonly eligibility: {
+      readonly attestedAt: Date;
+      readonly policyVersion: string;
+    };
     readonly email: string;
     readonly now: Date;
     readonly passwordHash: string;
@@ -127,9 +128,19 @@ export interface AccountStore {
   }): Promise<{ readonly effectiveAt: Date; readonly requestedAt: Date } | null>;
   withdrawConsent(input: {
     readonly accountId: string;
+    readonly consent: 'location_processing' | 'privacy' | 'terms';
+    readonly idempotencyKey: string;
     readonly now: Date;
+    readonly reason?: string;
     readonly requestId: string;
-  }): Promise<{ readonly withdrawnAt: Date } | null>;
+  }): Promise<
+    | {
+        readonly consent: 'location_processing' | 'privacy' | 'terms';
+        readonly kind: 'withdrawn';
+        readonly withdrawnAt: Date;
+      }
+    | { readonly kind: 'idempotency-conflict' | 'not-found' }
+  >;
 }
 
 export interface AccountServiceOptions {
@@ -185,7 +196,10 @@ export class AccountService {
     const result = await this.store.createAccount({
       consent: input.consent,
       displayName: input.displayName.trim(),
-      eligibilityPolicyVersion: decision.policyVersion,
+      eligibility: {
+        attestedAt: decision.attestedAt,
+        policyVersion: decision.policyVersion,
+      },
       email: input.email.trim().toLowerCase(),
       now,
       passwordHash,
@@ -196,6 +210,19 @@ export class AccountService {
       throw new ApiModuleError('CONFLICT', 'An account already exists for this email', 409);
     }
     return result.account;
+  }
+
+  async issueEligibilityProof(
+    input: AdultEligibilityProofInput,
+  ): Promise<IssuedAdultEligibilityProof> {
+    if (this.eligibility.issue === undefined) {
+      throw new ApiModuleError(
+        'INTERNAL_ERROR',
+        'Adult-eligibility proof issuance is unavailable',
+        500,
+      );
+    }
+    return this.eligibility.issue(input);
   }
 
   async getAccount(accountId: string): Promise<AccountView> {
@@ -265,16 +292,47 @@ export class AccountService {
     };
   }
 
-  async withdrawConsent(accountId: string, requestId: string): Promise<string> {
+  async withdrawConsent(
+    accountId: string,
+    input: {
+      readonly consent: 'location_processing' | 'privacy' | 'terms';
+      readonly idempotencyKey: string;
+      readonly reason?: string;
+    },
+    requestId: string,
+  ): Promise<{
+    readonly consent: 'location_processing' | 'privacy' | 'terms';
+    readonly withdrawnAt: string;
+  }> {
     const withdrawal = await this.store.withdrawConsent({
       accountId,
+      consent: input.consent,
+      idempotencyKey: input.idempotencyKey,
       now: this.clock.now(),
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
       requestId,
     });
-    if (withdrawal === null) {
+    if (withdrawal.kind === 'not-found') {
       throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The account was not found', 404);
     }
-    return withdrawal.withdrawnAt.toISOString();
+    if (withdrawal.kind === 'idempotency-conflict') {
+      throw new ApiModuleError(
+        'IDEMPOTENCY_CONFLICT',
+        'The idempotency key was used for another consent withdrawal',
+        409,
+      );
+    }
+    if (withdrawal.kind !== 'withdrawn') {
+      throw new ApiModuleError(
+        'INTERNAL_ERROR',
+        'Consent withdrawal returned an invalid result',
+        500,
+      );
+    }
+    return {
+      consent: withdrawal.consent,
+      withdrawnAt: withdrawal.withdrawnAt.toISOString(),
+    };
   }
 
   private assertCurrentConsent(consent: ConsentSubmission, now: Date): void {
@@ -282,7 +340,11 @@ export class AccountService {
       consent.termsVersion !== this.consent.termsVersion ||
       consent.privacyVersion !== this.consent.privacyVersion
     ) {
-      throw new ApiModuleError('CONSENT_REQUIRED', 'Current terms and privacy consent are required', 403);
+      throw new ApiModuleError(
+        'CONSENT_REQUIRED',
+        'Current terms and privacy consent are required',
+        403,
+      );
     }
 
     const acceptedAt = new Date(consent.locationProcessingAcceptedAt);
