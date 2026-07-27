@@ -61,6 +61,54 @@ afterEach(() => {
 });
 
 describe('sealed player mutations', () => {
+  it('exchanges date of birth for the account eligibility token', async () => {
+    const { api, requests } = await authenticatedClient([
+      {
+        adultEligibilityToken: 'adult-eligibility-token-0001',
+        expiresAt: '2026-01-01T00:10:00.000Z',
+      },
+      {
+        id: PLAYER_ID,
+        email: 'player@example.test',
+        displayName: 'Player',
+        status: 'active',
+        adultEligibility: 'eligible',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+
+    const proof = await api.createAdultEligibilityProof('2000-01-01');
+    await api.createAccount({
+      adultEligibilityToken: proof.adultEligibilityToken,
+      displayName: 'Player',
+      email: 'player@example.test',
+      password: 'correct horse battery staple',
+      consent: {
+        termsVersion: '1',
+        privacyVersion: '1',
+        locationProcessingAcceptedAt: '2026-01-01T00:00:00.000Z',
+      },
+    });
+
+    expect(requests).toMatchObject([
+      {
+        body: { dateOfBirth: '2000-01-01' },
+        method: 'POST',
+        url: 'https://example.test/api/v1/adult-eligibility-proofs',
+      },
+      {
+        body: {
+          adultEligibilityToken: 'adult-eligibility-token-0001',
+          displayName: 'Player',
+          email: 'player@example.test',
+        },
+        method: 'POST',
+        url: 'https://example.test/api/v1/accounts',
+      },
+    ]);
+    expect(requests[1]?.body).not.toHaveProperty('dateOfBirth');
+  });
+
   it('uses the adult eligibility, forfeit, consent withdrawal, and safety block contracts', async () => {
     const { api, requests } = await authenticatedClient([
       {
@@ -123,11 +171,10 @@ describe('sealed player mutations', () => {
       },
     ]);
 
-    await api.joinRound(
-      ROUND_ID,
-      { idempotencyKey: 'join-round-request-0001' },
-      'private-invite-code-0001',
-    );
+    await api.joinRound(ROUND_ID, {
+      idempotencyKey: 'join-round-request-0001',
+      inviteCode: 'private-invite-code-0001',
+    });
 
     expect(requests[0]?.body).toEqual({
       idempotencyKey: 'join-round-request-0001',
