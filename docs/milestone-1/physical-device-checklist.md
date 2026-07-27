@@ -1,5 +1,10 @@
 # Physical-device privacy checklist
 
+Gate status: open. A named reviewer must complete every applicable item on
+credentialed physical iOS and Android devices and attach redacted evidence.
+Empty boxes mean untested. This checklist records the manual release gate; it
+does not claim completed device testing or certify legal compliance.
+
 ## Test record
 
 - Build commit:
@@ -83,7 +88,7 @@ proximity-token invalidation, redacted audit event, and UI state.
 - [ ] Inspect APNs and FCM payloads and locked-screen copy. They reveal no
       coordinate, distance, player identity, report content, or free text.
 - [ ] Verify redacted security audits expire after 30 days in an accelerated
-      environment. This item cannot pass while the shared constant is 400 days.
+      environment. The matching shared constant is not completion evidence.
 - [ ] Verify coordinate Redis is excluded from snapshots and backups.
 
 ## Abuse and account deletion

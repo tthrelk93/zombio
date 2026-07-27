@@ -73,8 +73,8 @@ events are kept for exactly 30 days. Game events may be kept for up to 400 days
 and abuse reports for up to two years while the private test evaluates fraud,
 safety, and appeals. We delete data sooner when it is no longer needed.
 
-The release is blocked until the current 400-day shared security-audit setting
-is changed to 30 days and tested.
+The shared security-audit setting is 30 days. Release remains blocked until the
+integrated provider proves deletion and expiry at that value.
 
 ### Your choices
 
