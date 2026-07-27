@@ -91,10 +91,23 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [eligibilityInputKey, setEligibilityInputKey] = useState(0);
   const [confirmsAdult, setConfirmsAdult] = useState(false);
   const [consent, setConsent] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const verifyDateOfBirth = async (dateOfBirth: string) => {
+    setFormError(null);
+    try {
+      if (!dateOfBirth.trim() || !confirmsAdult) {
+        setFormError('Enter your date of birth and attest that you are at least 18.');
+        return;
+      }
+      await client.verifyAdultEligibility(dateOfBirth.trim(), confirmsAdult);
+    } finally {
+      setEligibilityInputKey((current) => current + 1);
+    }
+  };
 
   const submit = async () => {
     setFormError(null);
@@ -111,13 +124,11 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
         setFormError('Read and accept the location disclosure before creating an account.');
         return;
       }
-      if (!dateOfBirth.trim() || !confirmsAdult) {
-        setFormError('Enter your date of birth and attest that you are at least 18.');
+      if (!client.adultEligibilityReady || !confirmsAdult) {
+        setFormError('Verify adult eligibility before creating an account.');
         return;
       }
       await client.register({
-        confirmsAdult,
-        dateOfBirth: dateOfBirth.trim(),
         displayName: displayName.trim(),
         email: email.trim(),
         password,
@@ -152,14 +163,6 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
               onChangeText={setDisplayName}
               value={displayName}
             />
-            <Field
-              autoCapitalize="none"
-              inputMode="numeric"
-              label="Date of birth"
-              onChangeText={setDateOfBirth}
-              placeholder="YYYY-MM-DD"
-              value={dateOfBirth}
-            />
             <View style={styles.switchRow}>
               <View style={styles.flexOne}>
                 <Text style={styles.switchTitle}>I attest that I am at least 18</Text>
@@ -169,10 +172,31 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
               </View>
               <Switch
                 accessibilityLabel="Attest that you are at least 18"
-                onValueChange={setConfirmsAdult}
+                onValueChange={(value) => {
+                  setConfirmsAdult(value);
+                  client.clearAdultEligibilityProof();
+                  setEligibilityInputKey((current) => current + 1);
+                }}
                 value={confirmsAdult}
               />
             </View>
+            <Field
+              autoCapitalize="none"
+              key={eligibilityInputKey}
+              label="Date of birth"
+              onEndEditing={(event) => {
+                void verifyDateOfBirth(event.nativeEvent.text);
+              }}
+              onFocus={client.clearAdultEligibilityProof}
+              placeholder="YYYY-MM-DD"
+              returnKeyType="done"
+              secureTextEntry
+            />
+            <Text style={styles.switchBody}>
+              {client.adultEligibilityReady
+                ? 'Eligibility confirmed. The birth date was cleared.'
+                : 'Attest first, then enter the date and press Done to verify.'}
+            </Text>
           </>
         ) : null}
         <Field

@@ -66,6 +66,9 @@ interface RequestOptions {
 }
 
 export type Account = ReturnType<(typeof AccountSchema)['parse']>;
+export type AdultEligibilityProof = ReturnType<
+  (typeof PreRegistrationEligibilityProofResponseSchema)['parse']
+>;
 export type RoundList = ReturnType<(typeof RoundListSchema)['parse']>;
 export type RoundState = ReturnType<(typeof RoundStateSchema)['parse']>;
 export type Participant = ReturnType<(typeof ParticipantSchema)['parse']>;
@@ -146,6 +149,18 @@ export class ApiClient {
         retryable: true,
       });
     }
+  }
+
+  createAdultEligibilityProof(dateOfBirth: string): Promise<AdultEligibilityProof> {
+    return this.request(
+      REST_ROUTES.createPreRegistrationEligibilityProof.path,
+      PreRegistrationEligibilityProofResponseSchema,
+      {
+        authenticated: false,
+        body: PreRegistrationEligibilityProofRequestSchema.parse({ dateOfBirth }),
+        method: 'POST',
+      },
+    );
   }
 
   async createAccount(input: unknown): Promise<Account> {
@@ -234,21 +249,12 @@ export class ApiClient {
     return this.request(`/api/v1/rounds/${encodeURIComponent(roundId)}`, RoundStateSchema);
   }
 
-  joinRound(
-    roundId: string,
-    input: unknown,
-    inviteCode: string | null = null,
-  ): Promise<Participant> {
-    const body = JoinRoundRequestSchema.parse(input);
-    const normalizedInviteCode = inviteCode?.trim() || null;
-    if (normalizedInviteCode && normalizedInviteCode.length > 512) {
-      throw new PlayerClientError('That invite is invalid.', { code: 'VALIDATION_FAILED' });
-    }
+  joinRound(roundId: string, input: unknown): Promise<Participant> {
     return this.request(
       `/api/v1/rounds/${encodeURIComponent(roundId)}/participants`,
       ParticipantSchema,
       {
-        body: normalizedInviteCode ? { ...body, inviteCode: normalizedInviteCode } : body,
+        body: JoinRoundRequestSchema.parse(input),
         method: 'POST',
       },
     );
