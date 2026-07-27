@@ -12,6 +12,9 @@ export const NonNegativeIntegerSchema = z.number().int().nonnegative();
 export const AccountStatusSchema = z.enum(['active', 'suspended', 'deletion_pending', 'deleted']);
 export type AccountStatus = z.infer<typeof AccountStatusSchema>;
 
+export const AdultEligibilityStatusSchema = z.enum(['unverified', 'eligible', 'ineligible']);
+export type AdultEligibilityStatus = z.infer<typeof AdultEligibilityStatusSchema>;
+
 export const RoundStatusSchema = z.enum(['scheduled', 'active', 'completed', 'canceled']);
 export type RoundStatus = z.infer<typeof RoundStatusSchema>;
 

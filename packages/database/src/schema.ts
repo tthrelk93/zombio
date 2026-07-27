@@ -1,6 +1,7 @@
 import type { ColumnType, Generated } from 'kysely';
 import type {
   AccountStatus,
+  AdultEligibilityStatus,
   InfectionStatus,
   ParticipantState,
   Platform,
@@ -14,6 +15,8 @@ type ProximitySource = 'simulated' | 'device_gps';
 type DeliveryStatus = 'pending' | 'sent' | 'failed' | 'discarded';
 type AbuseReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
 type AuditOutcome = 'accepted' | 'rejected' | 'failed';
+type ConsentKind = 'terms' | 'privacy' | 'location_processing';
+type ForfeitReason = 'player_request' | 'safety' | 'connectivity';
 
 export interface AccountsTable {
   id: Generated<string>;
@@ -31,6 +34,24 @@ export interface AccountConsentsTable {
   terms_version: string;
   privacy_version: string;
   location_processing_accepted_at: ImmutableTimestamp;
+  recorded_at: Generated<ImmutableTimestamp>;
+}
+
+export interface ConsentWithdrawalsTable {
+  id: Generated<string>;
+  account_id: string;
+  consent: ConsentKind;
+  reason: string | null;
+  idempotency_key: string;
+  withdrawn_at: ImmutableTimestamp;
+}
+
+export interface AdultEligibilityDecisionsTable {
+  id: Generated<string>;
+  account_id: string;
+  status: AdultEligibilityStatus;
+  policy_version: string;
+  attested_at: ImmutableTimestamp;
   recorded_at: Generated<ImmutableTimestamp>;
 }
 
@@ -90,6 +111,23 @@ export interface RoundParticipantsTable {
   incubation_ends_at: Timestamp | null;
   revision: Generated<number>;
   updated_at: Generated<Timestamp>;
+}
+
+export interface RoundForfeitsTable {
+  id: Generated<string>;
+  participant_id: string;
+  reason: ForfeitReason;
+  idempotency_key: string;
+  forfeited_at: Generated<ImmutableTimestamp>;
+}
+
+export interface PlayerPairBlocksTable {
+  id: Generated<string>;
+  blocker_player_id: string;
+  blocked_player_id: string;
+  idempotency_key: string;
+  created_at: Generated<ImmutableTimestamp>;
+  revoked_at: Timestamp | null;
 }
 
 export interface ProximityEvidenceTable {
@@ -198,7 +236,7 @@ export interface SecurityAuditsTable {
   subject_id: string | null;
   request_id: string | null;
   outcome: AuditOutcome;
-  context: Generated<Json>;
+  redacted_context: Generated<Json>;
 }
 
 export interface AccountDeletionRequestsTable {
@@ -218,14 +256,18 @@ export interface SchemaMigrationsTable {
 export interface Database {
   accounts: AccountsTable;
   account_consents: AccountConsentsTable;
+  adult_eligibility_decisions: AdultEligibilityDecisionsTable;
   account_deletion_requests: AccountDeletionRequestsTable;
   abuse_reports: AbuseReportsTable;
   auth_sessions: AuthSessionsTable;
+  consent_withdrawals: ConsentWithdrawalsTable;
   players: PlayersTable;
+  player_pair_blocks: PlayerPairBlocksTable;
   devices: DevicesTable;
   idempotency_records: IdempotencyRecordsTable;
   rounds: RoundsTable;
   round_participants: RoundParticipantsTable;
+  round_forfeits: RoundForfeitsTable;
   proximity_evidence: ProximityEvidenceTable;
   infection_attempts: InfectionAttemptsTable;
   round_events: RoundEventsTable;

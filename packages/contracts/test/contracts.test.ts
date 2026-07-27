@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ADMIN_ROUTES,
+  AdultEligibilityReceiptSchema,
   API_BASE_PATH,
   ERROR_CODES,
   GAME_RULES,
@@ -11,6 +12,7 @@ import {
   RETENTION,
   SERVICE_PORTS,
   UNITS,
+  WithdrawConsentRequestSchema,
   WEBSOCKET_PATH,
 } from '../src';
 
@@ -26,6 +28,7 @@ describe('frozen platform constants', () => {
     expect(GAME_RULES.reversalWindowMs).toBe(60_000);
     expect(GAME_RULES.immunityDurationMs).toBe(1_800_000);
     expect(GAME_RULES.incubationDurationMs).toBe(3_600_000);
+    expect(GAME_RULES.maximumAcceptedHorizontalAccuracyMeters).toBe(9.144);
   });
 
   it('freezes the protocol paths and service ports', () => {
@@ -36,7 +39,8 @@ describe('frozen platform constants', () => {
 
   it('makes transient and durable retention boundaries explicit', () => {
     expect(RETENTION.rawLocationRedisTtlMs).toBe(120_000);
-    expect(RETENTION.securityAuditMs).toBe(400 * 24 * 60 * 60_000);
+    expect(RETENTION.securityAuditMs).toBe(30 * 24 * 60 * 60_000);
+    expect(RETENTION.securityAuditContent).toBe('redacted_metadata_only');
     expect(LOCATION_PRIVACY_BOUNDARY.durableStore).toBe('none');
   });
 });
@@ -67,5 +71,21 @@ describe('versioned public surface', () => {
       reversalDeadline: '2026-01-01T00:01:00.000Z',
     });
     expect(parsed.type).toBe('infection.started');
+  });
+
+  it('types adult eligibility and consent withdrawal mutations', () => {
+    expect(
+      AdultEligibilityReceiptSchema.parse({
+        status: 'eligible',
+        policyVersion: '2026-01',
+        recordedAt: '2026-01-01T00:00:00.000Z',
+      }).status,
+    ).toBe('eligible');
+    expect(
+      WithdrawConsentRequestSchema.parse({
+        consent: 'location_processing',
+        idempotencyKey: 'validation-key-0001',
+      }).consent,
+    ).toBe('location_processing');
   });
 });

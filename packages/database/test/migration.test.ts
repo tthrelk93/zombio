@@ -9,9 +9,13 @@ describe('platform migration', () => {
     const sql = await readFile(migrationUrl, 'utf8');
     for (const table of [
       'accounts',
+      'adult_eligibility_decisions',
+      'consent_withdrawals',
       'players',
       'rounds',
       'round_participants',
+      'round_forfeits',
+      'player_pair_blocks',
       'proximity_evidence',
       'infection_attempts',
       'round_events',
@@ -34,5 +38,8 @@ describe('platform migration', () => {
     const sql = await readFile(migrationUrl, 'utf8');
     expect(sql).toContain('round_events_append_only');
     expect(sql).toContain('security_audits_append_only');
+    expect(sql).toContain('purge_expired_security_audits');
+    expect(sql).toContain("interval '30 days'");
+    expect(sql).toContain('redacted_context');
   });
 });

@@ -29,6 +29,9 @@ const config: ExpoConfig = {
       'POST_NOTIFICATIONS',
     ],
   },
+  web: {
+    bundler: 'metro',
+  },
   plugins: [
     'expo-dev-client',
     [

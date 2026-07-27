@@ -86,6 +86,29 @@ export const ModerationActionReceiptSchema = z.object({
   createdAt: TimestampSchema,
 });
 
+export const AdminCreateSimulationRoundRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  startsAt: TimestampSchema,
+  participantPlayerIds: z.array(UuidSchema).min(2).max(10_000),
+  randomSeed: z.number().int().nonnegative(),
+});
+
+export const AdminAdvanceSimulationRequestSchema = z.object({
+  through: TimestampSchema,
+});
+
+export const AdminSetSimulationProximityRequestSchema = z.object({
+  firstPlayerId: UuidSchema,
+  secondPlayerId: UuidSchema,
+  relationship: z.enum(['nearby', 'apart']),
+});
+
+export const AdminSimulationMutationReceiptSchema = z.object({
+  roundId: UuidSchema,
+  acceptedAt: TimestampSchema,
+  revision: NonNegativeIntegerSchema,
+});
+
 export const AdminListQuerySchema = z.object({
   cursor: z.string().min(1).max(512).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -95,6 +118,26 @@ export const AdminRoundPathParamsSchema = z.object({ roundId: UuidSchema });
 export const AdminPlayerPathParamsSchema = z.object({ playerId: UuidSchema });
 
 export const ADMIN_ROUTES = {
+  createSimulationRound: {
+    method: 'POST',
+    path: '/api/v1/admin/simulation/rounds',
+    body: AdminCreateSimulationRoundRequestSchema,
+    response: AdminSimulationMutationReceiptSchema,
+  },
+  advanceSimulation: {
+    method: 'POST',
+    path: '/api/v1/admin/simulation/rounds/:roundId/advance',
+    params: AdminRoundPathParamsSchema,
+    body: AdminAdvanceSimulationRequestSchema,
+    response: AdminSimulationMutationReceiptSchema,
+  },
+  setSimulationProximity: {
+    method: 'PUT',
+    path: '/api/v1/admin/simulation/rounds/:roundId/proximity',
+    params: AdminRoundPathParamsSchema,
+    body: AdminSetSimulationProximityRequestSchema,
+    response: AdminSimulationMutationReceiptSchema,
+  },
   listRounds: {
     method: 'GET',
     path: '/api/v1/admin/rounds',

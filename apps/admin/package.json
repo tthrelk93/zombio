@@ -6,6 +6,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
+    "test": "pnpm --workspace-root exec vitest run --project admin",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
