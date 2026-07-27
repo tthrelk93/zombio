@@ -261,19 +261,44 @@ export class ProximitySafetyRepository {
     readonly effectiveAt: Date;
   }): Promise<SafetyBlockRecord> {
     return this.database.transaction().execute(async (transaction) => {
+      const idempotent = await transaction
+        .selectFrom('player_pair_blocks')
+        .select(['id', 'blocked_player_id', 'created_at'])
+        .where('blocker_player_id', '=', input.reporterPlayerId)
+        .where('idempotency_key', '=', input.requestId)
+        .executeTakeFirst();
+      if (idempotent !== undefined) {
+        if (idempotent.blocked_player_id !== input.blockedPlayerId) {
+          throw new ProximitySafetyConflictError('IDEMPOTENCY_CONFLICT');
+        }
+        return { blockId: idempotent.id, effectiveAt: idempotent.created_at, created: false };
+      }
+
       const existing = await transaction
-        .selectFrom('security_audits')
-        .select('id')
-        .where('action', '=', 'safety.block')
-        .where('actor_id', '=', input.reporterPlayerId)
-        .where('subject_id', '=', input.blockedPlayerId)
+        .selectFrom('player_pair_blocks')
+        .select(['id', 'created_at'])
+        .where('blocker_player_id', '=', input.reporterPlayerId)
+        .where('blocked_player_id', '=', input.blockedPlayerId)
+        .where('revoked_at', 'is', null)
         .executeTakeFirst();
       if (existing !== undefined) {
-        return { blockId: existing.id, effectiveAt: input.effectiveAt, created: false };
+        return { blockId: existing.id, effectiveAt: existing.created_at, created: false };
       }
+
       const blockId = randomUUID();
+      await transaction
+        .insertInto('player_pair_blocks')
+        .values({
+          id: blockId,
+          blocker_player_id: input.reporterPlayerId,
+          blocked_player_id: input.blockedPlayerId,
+          idempotency_key: input.requestId,
+          created_at: input.effectiveAt,
+          revoked_at: null,
+        })
+        .execute();
       await this.recordAudit(transaction, {
-        id: blockId,
+        id: randomUUID(),
         occurredAt: input.effectiveAt,
         actorType: 'account',
         actorId: input.reporterPlayerId,
@@ -290,18 +315,18 @@ export class ProximitySafetyRepository {
 
   async hasCoEnrollmentExclusion(firstPlayerId: string, secondPlayerId: string): Promise<boolean> {
     const exclusion = await this.database
-      .selectFrom('security_audits')
+      .selectFrom('player_pair_blocks')
       .select('id')
-      .where('action', '=', 'safety.block')
+      .where('revoked_at', 'is', null)
       .where((expression) =>
         expression.or([
           expression.and([
-            expression('actor_id', '=', firstPlayerId),
-            expression('subject_id', '=', secondPlayerId),
+            expression('blocker_player_id', '=', firstPlayerId),
+            expression('blocked_player_id', '=', secondPlayerId),
           ]),
           expression.and([
-            expression('actor_id', '=', secondPlayerId),
-            expression('subject_id', '=', firstPlayerId),
+            expression('blocker_player_id', '=', secondPlayerId),
+            expression('blocked_player_id', '=', firstPlayerId),
           ]),
         ]),
       )
@@ -407,7 +432,7 @@ export class ProximitySafetyRepository {
         subject_id: audit.subjectId,
         request_id: audit.requestId,
         outcome: audit.outcome,
-        context: audit.context,
+        redacted_context: audit.context,
       })
       .execute();
   }
