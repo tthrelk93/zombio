@@ -91,6 +91,8 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [confirmsAdult, setConfirmsAdult] = useState(false);
   const [consent, setConsent] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -109,7 +111,17 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
         setFormError('Read and accept the location disclosure before creating an account.');
         return;
       }
-      await client.register({ displayName: displayName.trim(), email: email.trim(), password });
+      if (!dateOfBirth.trim() || !confirmsAdult) {
+        setFormError('Enter your date of birth and attest that you are at least 18.');
+        return;
+      }
+      await client.register({
+        confirmsAdult,
+        dateOfBirth: dateOfBirth.trim(),
+        displayName: displayName.trim(),
+        email: email.trim(),
+        password,
+      });
     } else {
       await client.logIn(email.trim(), password);
     }
@@ -133,12 +145,35 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
           />
         </View>
         {mode === 'register' ? (
-          <Field
-            autoCapitalize="words"
-            label="Display name"
-            onChangeText={setDisplayName}
-            value={displayName}
-          />
+          <>
+            <Field
+              autoCapitalize="words"
+              label="Display name"
+              onChangeText={setDisplayName}
+              value={displayName}
+            />
+            <Field
+              autoCapitalize="none"
+              inputMode="numeric"
+              label="Date of birth"
+              onChangeText={setDateOfBirth}
+              placeholder="YYYY-MM-DD"
+              value={dateOfBirth}
+            />
+            <View style={styles.switchRow}>
+              <View style={styles.flexOne}>
+                <Text style={styles.switchTitle}>I attest that I am at least 18</Text>
+                <Text style={styles.switchBody}>
+                  Your birth date is checked for eligibility and is not retained by the app.
+                </Text>
+              </View>
+              <Switch
+                accessibilityLabel="Attest that you are at least 18"
+                onValueChange={setConfirmsAdult}
+                value={confirmsAdult}
+              />
+            </View>
+          </>
         ) : null}
         <Field
           autoCapitalize="none"

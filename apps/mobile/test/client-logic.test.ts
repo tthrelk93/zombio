@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { LocationSample, RoundState } from '../src/api';
+import { attestAdultEligibility } from '../src/auth/adult-eligibility';
 import { toPlayerClientError } from '../src/errors';
 import { createUuid } from '../src/ids';
 import { takeReadyBatch } from '../src/location/location-batch';
@@ -10,6 +11,7 @@ import {
   EMPTY_LIVE_ROUND,
   hasRevisionGap,
   parseInviteRoundId,
+  parseRoundInvite,
   remainingSeconds,
   roundOutcome,
 } from '../src/state/game-state';
@@ -143,11 +145,37 @@ describe('invite and identifiers', () => {
   it('accepts only round UUIDs from direct input or invite links', () => {
     expect(parseInviteRoundId(`zombio://join/${ROUND_ID}`)).toBe(ROUND_ID);
     expect(parseInviteRoundId('zombio://join/not-a-round')).toBeNull();
+    expect(parseRoundInvite(`zombio://join/${ROUND_ID}?code=private-invite-code-0001`)).toEqual({
+      inviteCode: 'private-invite-code-0001',
+      roundId: ROUND_ID,
+    });
   });
 
   it('creates RFC 4122-shaped identifiers for devices and idempotency inputs', () => {
     expect(createUuid()).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
+  });
+});
+
+describe('adult eligibility', () => {
+  it('checks date of birth without returning or retaining it', () => {
+    const attestation = attestAdultEligibility(
+      '2000-07-27',
+      true,
+      new Date('2026-07-27T12:00:00.000Z'),
+    );
+    expect(attestation).toEqual({
+      attestedAt: '2026-07-27T12:00:00.000Z',
+      isAdult: true,
+      policyVersion: '2026-01',
+    });
+    expect(Object.keys(attestation)).not.toContain('dateOfBirth');
+  });
+
+  it('rejects a minor or missing attestation', () => {
+    const now = new Date('2026-07-27T12:00:00.000Z');
+    expect(() => attestAdultEligibility('2010-01-01', true, now)).toThrow('at least 18');
+    expect(() => attestAdultEligibility('2000-01-01', false, now)).toThrow('at least 18');
   });
 });

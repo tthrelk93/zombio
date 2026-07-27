@@ -1,7 +1,7 @@
 import { TokenSetSchema } from '@zombio/contracts';
-import * as SecureStore from 'expo-secure-store';
 
 import { createUuid } from '../ids';
+import type { SecureStoragePort } from '../platform/ports';
 
 export type TokenSet = ReturnType<(typeof TokenSetSchema)['parse']>;
 
@@ -13,12 +13,14 @@ const ACCESS_EXPIRY_SKEW_MS = 30_000;
 export class SessionStore {
   private cachedTokens: TokenSet | null | undefined;
 
+  constructor(private readonly storage: SecureStoragePort) {}
+
   async readTokens(): Promise<TokenSet | null> {
     if (this.cachedTokens !== undefined) {
       return this.cachedTokens;
     }
 
-    const encoded = await SecureStore.getItemAsync(TOKENS_KEY);
+    const encoded = await this.storage.getItem(TOKENS_KEY);
     if (!encoded) {
       this.cachedTokens = null;
       return null;
@@ -28,7 +30,7 @@ export class SessionStore {
       this.cachedTokens = TokenSetSchema.parse(JSON.parse(encoded));
       return this.cachedTokens;
     } catch {
-      await SecureStore.deleteItemAsync(TOKENS_KEY);
+      await this.storage.removeItem(TOKENS_KEY);
       this.cachedTokens = null;
       return null;
     }
@@ -36,12 +38,12 @@ export class SessionStore {
 
   async writeTokens(tokens: TokenSet): Promise<void> {
     const parsed = TokenSetSchema.parse(tokens);
-    await SecureStore.setItemAsync(TOKENS_KEY, JSON.stringify(parsed));
+    await this.storage.setItem(TOKENS_KEY, JSON.stringify(parsed));
     this.cachedTokens = parsed;
   }
 
   async clear(): Promise<void> {
-    await SecureStore.deleteItemAsync(TOKENS_KEY);
+    await this.storage.removeItem(TOKENS_KEY);
     this.cachedTokens = null;
   }
 
@@ -58,24 +60,24 @@ export class SessionStore {
   }
 
   async deviceId(): Promise<string> {
-    const existing = await SecureStore.getItemAsync(DEVICE_ID_KEY);
+    const existing = await this.storage.getItem(DEVICE_ID_KEY);
     if (existing) {
       return existing;
     }
     const created = createUuid();
-    await SecureStore.setItemAsync(DEVICE_ID_KEY, created);
+    await this.storage.setItem(DEVICE_ID_KEY, created);
     return created;
   }
 
   async readResumeToken(roundId: string): Promise<string | null> {
-    return SecureStore.getItemAsync(`${RESUME_TOKEN_PREFIX}${roundId}`);
+    return this.storage.getItem(`${RESUME_TOKEN_PREFIX}${roundId}`);
   }
 
   async writeResumeToken(roundId: string, token: string): Promise<void> {
-    await SecureStore.setItemAsync(`${RESUME_TOKEN_PREFIX}${roundId}`, token);
+    await this.storage.setItem(`${RESUME_TOKEN_PREFIX}${roundId}`, token);
   }
 
   async clearResumeToken(roundId: string): Promise<void> {
-    await SecureStore.deleteItemAsync(`${RESUME_TOKEN_PREFIX}${roundId}`);
+    await this.storage.removeItem(`${RESUME_TOKEN_PREFIX}${roundId}`);
   }
 }
