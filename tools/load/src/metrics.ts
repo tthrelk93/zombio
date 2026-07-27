@@ -1,4 +1,9 @@
-import { SCENARIO_NAMES, type LatencySummary, type ScenarioName, type ScenarioReport } from './types';
+import {
+  SCENARIO_NAMES,
+  type LatencySummary,
+  type ScenarioName,
+  type ScenarioReport,
+} from './types';
 
 interface MutableScenarioMetrics {
   operations: number;

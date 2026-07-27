@@ -249,15 +249,12 @@ export class NotificationWorker {
       const canRetry =
         receipt.retryable && delivery.attemptCount < this.options.retryPolicy.maximumAttempts;
       const retryAt = canRetry
-        ? new Date(
-            now.getTime() + retryDelayMs(delivery.attemptCount, this.options.retryPolicy),
-          )
+        ? new Date(now.getTime() + retryDelayMs(delivery.attemptCount, this.options.retryPolicy))
         : null;
       const changed = await this.repository.settleReceipt({
         outboxId: delivery.outboxId,
         providerMessageId: delivery.providerMessageId,
-        status:
-          receipt.status === 'delivered' ? 'sent' : canRetry ? 'failed' : 'discarded',
+        status: receipt.status === 'delivered' ? 'sent' : canRetry ? 'failed' : 'discarded',
         providerErrorCode: receipt.providerErrorCode,
         retryAt,
       });

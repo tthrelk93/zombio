@@ -116,10 +116,12 @@ describe('time-aligned proximity verification', () => {
       sample({ playerId: 'target', sequence, seconds, longitudeDegrees: 0.00005 }),
     );
 
-    expect(verifier.verify(attacker, target, new Date(BASE_TIME.getTime() + 10_000))).toMatchObject({
-      verifiedWithinThreshold: true,
-      reason: 'within_threshold',
-    });
+    expect(verifier.verify(attacker, target, new Date(BASE_TIME.getTime() + 10_000))).toMatchObject(
+      {
+        verifiedWithinThreshold: true,
+        reason: 'within_threshold',
+      },
+    );
   });
 
   it('measures the 15-second freshness window from capture time', () => {

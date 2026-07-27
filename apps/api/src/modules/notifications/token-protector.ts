@@ -1,9 +1,4 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  randomBytes,
-} from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 const FORMAT_VERSION = 1;
 const NONCE_BYTES = 12;
@@ -38,12 +33,7 @@ export class AesGcmPushTokenProtector implements PushTokenProtector {
     const cipher = createCipheriv('aes-256-gcm', this.key, nonce);
     const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
     const authTag = cipher.getAuthTag();
-    const ciphertext = Buffer.concat([
-      Buffer.from([FORMAT_VERSION]),
-      nonce,
-      authTag,
-      encrypted,
-    ]);
+    const ciphertext = Buffer.concat([Buffer.from([FORMAT_VERSION]), nonce, authTag, encrypted]);
     const hash = createHash('sha256').update(token, 'utf8').digest();
     return { ciphertext: new Uint8Array(ciphertext), hash: new Uint8Array(hash) };
   }

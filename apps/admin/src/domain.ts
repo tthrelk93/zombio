@@ -42,11 +42,7 @@ export interface RoundInvite {
 }
 
 export type ParticipantState =
-  | 'survivor'
-  | 'infection_pending'
-  | 'zombie_incubating'
-  | 'zombie_active'
-  | 'forfeited';
+  'survivor' | 'infection_pending' | 'zombie_incubating' | 'zombie_active' | 'forfeited';
 
 export interface SimulatedParticipant {
   readonly id: string;
@@ -73,12 +69,7 @@ export interface Incident {
   readonly reportedPlayerId: string;
   readonly reportedLabel: string;
   readonly roundId: string | null;
-  readonly category:
-    | 'harassment'
-    | 'unsafe_behavior'
-    | 'cheating'
-    | 'inappropriate_name'
-    | 'other';
+  readonly category: 'harassment' | 'unsafe_behavior' | 'cheating' | 'inappropriate_name' | 'other';
   readonly description: string;
   readonly status: IncidentStatus;
   readonly createdAt: string;
@@ -139,7 +130,9 @@ export function requireSimulationRound(
 ): AdminSession {
   const administrator = requireAdministrator(session);
   if (!developmentEnabled) {
-    throw new Error('Simulation tools are unavailable outside the explicit development environment.');
+    throw new Error(
+      'Simulation tools are unavailable outside the explicit development environment.',
+    );
   }
   if (round.environment !== 'development') {
     throw new Error('Simulated participants cannot be added to a non-development round.');

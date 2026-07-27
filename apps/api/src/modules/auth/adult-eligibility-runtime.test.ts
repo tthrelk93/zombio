@@ -1,6 +1,4 @@
-import {
-  PreRegistrationEligibilityProofResponseSchema,
-} from '@zombio/contracts';
+import { PreRegistrationEligibilityProofResponseSchema } from '@zombio/contracts';
 import { ManualClock } from '@zombio/test-support';
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';

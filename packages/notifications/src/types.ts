@@ -32,7 +32,9 @@ export interface NotificationProvider {
 }
 
 export interface ReceiptAwareNotificationProvider extends NotificationProvider {
-  getReceipts(providerMessageIds: readonly string[]): Promise<ReadonlyMap<string, PushReceiptResult>>;
+  getReceipts(
+    providerMessageIds: readonly string[],
+  ): Promise<ReadonlyMap<string, PushReceiptResult>>;
 }
 
 export interface NotificationQueue {

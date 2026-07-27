@@ -37,8 +37,12 @@ const developmentRound: AdminRound = {
 describe('development safety gate', () => {
   it('requires both development mode and the explicit tools flag', () => {
     expect(developmentToolsEnabled({ viteDevelopmentMode: true, toolsFlag: 'enabled' })).toBe(true);
-    expect(developmentToolsEnabled({ viteDevelopmentMode: false, toolsFlag: 'enabled' })).toBe(false);
-    expect(developmentToolsEnabled({ viteDevelopmentMode: true, toolsFlag: undefined })).toBe(false);
+    expect(developmentToolsEnabled({ viteDevelopmentMode: false, toolsFlag: 'enabled' })).toBe(
+      false,
+    );
+    expect(developmentToolsEnabled({ viteDevelopmentMode: true, toolsFlag: undefined })).toBe(
+      false,
+    );
   });
 
   it('rejects simulation for production rounds', () => {

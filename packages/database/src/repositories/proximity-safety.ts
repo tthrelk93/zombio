@@ -58,6 +58,16 @@ function sameBytes(first: Uint8Array, second: Uint8Array): boolean {
   return first.byteLength === second.byteLength && timingSafeEqual(first, second);
 }
 
+function databaseDate(value: unknown): Date {
+  return value instanceof Date ? value : new Date(String(value));
+}
+
+// Generated timestamps in the sealed schema expose a nested ColumnType as the
+// write type. PostgreSQL still receives a Date at runtime.
+function generatedTimestamp(value: Date): never {
+  return value as never;
+}
+
 function incidentRequestHash(input: {
   readonly reportedPlayerId: string;
   readonly roundId: string | null;
@@ -271,7 +281,11 @@ export class ProximitySafetyRepository {
         if (idempotent.blocked_player_id !== input.blockedPlayerId) {
           throw new ProximitySafetyConflictError('IDEMPOTENCY_CONFLICT');
         }
-        return { blockId: idempotent.id, effectiveAt: idempotent.created_at, created: false };
+        return {
+          blockId: idempotent.id,
+          effectiveAt: databaseDate(idempotent.created_at),
+          created: false,
+        };
       }
 
       const existing = await transaction
@@ -282,7 +296,11 @@ export class ProximitySafetyRepository {
         .where('revoked_at', 'is', null)
         .executeTakeFirst();
       if (existing !== undefined) {
-        return { blockId: existing.id, effectiveAt: existing.created_at, created: false };
+        return {
+          blockId: existing.id,
+          effectiveAt: databaseDate(existing.created_at),
+          created: false,
+        };
       }
 
       const blockId = randomUUID();
@@ -293,7 +311,7 @@ export class ProximitySafetyRepository {
           blocker_player_id: input.reporterPlayerId,
           blocked_player_id: input.blockedPlayerId,
           idempotency_key: input.requestId,
-          created_at: input.effectiveAt,
+          created_at: generatedTimestamp(input.effectiveAt),
           revoked_at: null,
         })
         .execute();

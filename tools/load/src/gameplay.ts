@@ -18,7 +18,10 @@ export class RuleOracle {
   attempt: InfectionAttempt | null = null;
 
   startInfection(nowMs: number): boolean {
-    if (this.state !== 'survivor' || (this.immunityEndsAtMs !== null && nowMs < this.immunityEndsAtMs)) {
+    if (
+      this.state !== 'survivor' ||
+      (this.immunityEndsAtMs !== null && nowMs < this.immunityEndsAtMs)
+    ) {
       return false;
     }
     this.state = 'infection_pending';
@@ -53,8 +56,7 @@ export class RuleOracle {
     ) {
       this.attempt.confirmedAtMs = this.attempt.reversalDeadlineMs;
       this.state = 'zombie_incubating';
-      this.incubationEndsAtMs =
-        this.attempt.reversalDeadlineMs + GAME_RULES.incubationDurationMs;
+      this.incubationEndsAtMs = this.attempt.reversalDeadlineMs + GAME_RULES.incubationDurationMs;
     }
     if (
       this.state === 'zombie_incubating' &&
