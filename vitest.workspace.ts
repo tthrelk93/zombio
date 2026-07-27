@@ -38,7 +38,7 @@ export default defineWorkspace([
       name: 'api',
       root: 'apps/api',
       environment: 'node',
-      include: ['test/**/*.test.ts'],
+      include: ['test/**/*.test.ts', 'src/**/*.test.ts'],
       exclude: ['test/validation-contract/**/*.test.ts', 'test/integration/**/*.test.ts'],
     },
   },
@@ -87,7 +87,7 @@ export default defineWorkspace([
       name: 'policy',
       root: '.',
       environment: 'node',
-      include: ['tests/policy/**/*.test.ts'],
+      include: ['scripts/validation-contract-canaries/policy.test.ts'],
     },
   },
 ]);

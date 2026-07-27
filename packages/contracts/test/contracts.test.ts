@@ -4,9 +4,13 @@ import {
   ADMIN_ROUTES,
   AdultEligibilityReceiptSchema,
   API_BASE_PATH,
+  CreateAccountRequestSchema,
   ERROR_CODES,
   GAME_RULES,
   LOCATION_PRIVACY_BOUNDARY,
+  JoinRoundRequestSchema,
+  PreRegistrationEligibilityProofRequestSchema,
+  PreRegistrationEligibilityProofResponseSchema,
   PushPayloadSchema,
   REST_ROUTES,
   RETENTION,
@@ -87,5 +91,50 @@ describe('versioned public surface', () => {
         idempotencyKey: 'validation-key-0001',
       }).consent,
     ).toBe('location_processing');
+  });
+
+  it('keeps date of birth confined to the preregistration eligibility request', () => {
+    expect(
+      PreRegistrationEligibilityProofRequestSchema.parse({ dateOfBirth: '2000-01-01' }),
+    ).toEqual({ dateOfBirth: '2000-01-01' });
+
+    const proof = PreRegistrationEligibilityProofResponseSchema.parse({
+      adultEligibilityToken: 'adult-eligibility-token-0001',
+      expiresAt: '2026-01-01T00:10:00.000Z',
+      dateOfBirth: '2000-01-01',
+    });
+    expect(proof).not.toHaveProperty('dateOfBirth');
+
+    const account = CreateAccountRequestSchema.parse({
+      email: 'player@example.com',
+      password: 'correct horse battery staple',
+      displayName: 'Player One',
+      consent: {
+        termsVersion: '2026-01',
+        privacyVersion: '2026-01',
+        locationProcessingAcceptedAt: '2026-01-01T00:00:00.000Z',
+      },
+      adultEligibilityToken: 'adult-eligibility-token-0001',
+      dateOfBirth: '2000-01-01',
+    });
+    expect(account).not.toHaveProperty('dateOfBirth');
+  });
+
+  it('requires identity proof fields when creating accounts and joining rounds', () => {
+    expect(
+      CreateAccountRequestSchema.safeParse({
+        email: 'player@example.com',
+        password: 'correct horse battery staple',
+        displayName: 'Player One',
+        consent: {
+          termsVersion: '2026-01',
+          privacyVersion: '2026-01',
+          locationProcessingAcceptedAt: '2026-01-01T00:00:00.000Z',
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      JoinRoundRequestSchema.safeParse({ idempotencyKey: 'validation-key-0001' }).success,
+    ).toBe(false);
   });
 });
