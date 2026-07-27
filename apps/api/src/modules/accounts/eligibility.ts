@@ -6,11 +6,13 @@ import { ApiModuleError } from '../auth/errors';
 import type { Clock } from '../auth/tokens';
 
 export interface AdultEligibilityProofInput {
-  readonly attestedAt: string;
+  readonly attestedAt?: string;
   readonly dateOfBirth: string;
-  readonly isAdult: boolean;
-  readonly policyVersion: string;
+  readonly isAdult?: boolean;
+  readonly policyVersion?: string;
 }
+
+export const ADULT_ELIGIBILITY_PROOF_MAX_LIFETIME_MS = 10 * 60_000;
 
 export interface EligibilityDecision {
   readonly attestedAt: Date;
@@ -90,8 +92,14 @@ export class AdultEligibilityProofService implements AdultEligibilityVerifier {
     this.lifetimeMs = options.lifetimeMs ?? 5 * 60_000;
     this.attestationMaxAgeMs = options.attestationMaxAgeMs ?? 5 * 60_000;
 
-    if (!Number.isSafeInteger(this.lifetimeMs) || this.lifetimeMs <= 0) {
-      throw new RangeError('Adult-eligibility proof lifetime must be a positive integer');
+    if (
+      !Number.isSafeInteger(this.lifetimeMs) ||
+      this.lifetimeMs <= 0 ||
+      this.lifetimeMs > ADULT_ELIGIBILITY_PROOF_MAX_LIFETIME_MS
+    ) {
+      throw new RangeError(
+        'Adult-eligibility proof lifetime must be a positive integer no greater than ten minutes',
+      );
     }
     if (!Number.isSafeInteger(this.attestationMaxAgeMs) || this.attestationMaxAgeMs < 0) {
       throw new RangeError('Adult-eligibility attestation age must be a non-negative integer');
@@ -100,11 +108,11 @@ export class AdultEligibilityProofService implements AdultEligibilityVerifier {
 
   async issue(input: AdultEligibilityProofInput): Promise<IssuedAdultEligibilityProof> {
     const now = this.clock.now();
-    const attestedAt = parseInstant(input.attestedAt);
+    const attestedAt = input.attestedAt === undefined ? now : parseInstant(input.attestedAt);
     const dateOfBirth = parseDateOfBirth(input.dateOfBirth);
     if (
-      input.policyVersion !== this.policyVersion ||
-      input.isAdult !== true ||
+      (input.policyVersion !== undefined && input.policyVersion !== this.policyVersion) ||
+      input.isAdult === false ||
       attestedAt === null ||
       dateOfBirth === null ||
       attestedAt.getTime() > now.getTime() ||
@@ -119,6 +127,7 @@ export class AdultEligibilityProofService implements AdultEligibilityVerifier {
       adult: true,
       attested_at: attestedAt.toISOString(),
       policy_version: this.policyVersion,
+      purpose: 'account_registration',
     })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setAudience(this.audience)
@@ -155,17 +164,28 @@ export class AdultEligibilityProofService implements AdultEligibilityVerifier {
         adult,
         attested_at: attestedAtValue,
         exp,
+        iat,
         jti,
         policy_version: policyVersion,
+        purpose,
       } = result.payload;
       const attestedAt = typeof attestedAtValue === 'string' ? parseInstant(attestedAtValue) : null;
       if (
         adult !== true ||
         typeof exp !== 'number' ||
+        !Number.isSafeInteger(exp) ||
+        typeof iat !== 'number' ||
+        !Number.isSafeInteger(iat) ||
         typeof jti !== 'string' ||
+        jti.length === 0 ||
         policyVersion !== this.policyVersion ||
+        purpose !== 'account_registration' ||
         attestedAt === null ||
-        attestedAt.getTime() > evaluatedAt.getTime()
+        attestedAt.getTime() > evaluatedAt.getTime() ||
+        iat * 1000 > evaluatedAt.getTime() ||
+        iat * 1000 - attestedAt.getTime() > this.attestationMaxAgeMs ||
+        exp <= iat ||
+        (exp - iat) * 1000 > ADULT_ELIGIBILITY_PROOF_MAX_LIFETIME_MS
       ) {
         throw eligibilityRequired();
       }
