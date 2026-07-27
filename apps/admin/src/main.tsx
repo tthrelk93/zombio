@@ -1,9 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
-function AdminShell() {
-  return <main>ZombIO operations console shell</main>;
-}
+import { AdminShell } from './AdminShell';
 
 const rootElement = document.getElementById('root');
 if (rootElement === null) {

@@ -2,6 +2,7 @@ CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TYPE account_status AS ENUM ('active', 'suspended', 'deletion_pending', 'deleted');
+CREATE TYPE adult_eligibility_status AS ENUM ('unverified', 'eligible', 'ineligible');
 CREATE TYPE round_status AS ENUM ('scheduled', 'active', 'completed', 'canceled');
 CREATE TYPE participant_state AS ENUM (
   'survivor',
@@ -15,6 +16,20 @@ CREATE TYPE proximity_source AS ENUM ('simulated', 'device_gps');
 CREATE TYPE delivery_status AS ENUM ('pending', 'sent', 'failed', 'discarded');
 CREATE TYPE abuse_report_status AS ENUM ('open', 'reviewing', 'resolved', 'dismissed');
 CREATE TYPE audit_outcome AS ENUM ('accepted', 'rejected', 'failed');
+CREATE TYPE consent_kind AS ENUM ('terms', 'privacy', 'location_processing');
+CREATE TYPE forfeit_reason AS ENUM ('player_request', 'safety', 'connectivity');
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zombio_app') THEN
+    CREATE ROLE zombio_app NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zombio_audit_retention') THEN
+    CREATE ROLE zombio_audit_retention NOLOGIN;
+  END IF;
+  EXECUTE format('GRANT zombio_app, zombio_audit_retention TO %I', current_user);
+END;
+$$;
 
 CREATE FUNCTION set_updated_at() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -27,6 +42,12 @@ $$;
 CREATE FUNCTION reject_mutation() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_TABLE_NAME = 'security_audits'
+     AND TG_OP = 'DELETE'
+     AND current_user = 'zombio_audit_retention'
+     AND current_setting('zombio.audit_retention', true) = 'enabled' THEN
+    RETURN OLD;
+  END IF;
   RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
 END;
 $$;
@@ -57,6 +78,27 @@ CREATE TABLE account_consents (
   UNIQUE (account_id, terms_version, privacy_version)
 );
 
+CREATE TABLE consent_withdrawals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  consent consent_kind NOT NULL,
+  reason text,
+  idempotency_key text NOT NULL,
+  withdrawn_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  UNIQUE (account_id, idempotency_key),
+  CHECK (reason IS NULL OR char_length(reason) BETWEEN 1 AND 500)
+);
+
+CREATE TABLE adult_eligibility_decisions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  status adult_eligibility_status NOT NULL,
+  policy_version text NOT NULL,
+  attested_at timestamptz NOT NULL,
+  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  CHECK (char_length(policy_version) BETWEEN 1 AND 32)
+);
+
 CREATE TABLE players (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   account_id uuid NOT NULL UNIQUE REFERENCES accounts(id) ON DELETE RESTRICT,
@@ -64,6 +106,18 @@ CREATE TABLE players (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   CHECK (char_length(display_name) BETWEEN 2 AND 40)
+);
+
+CREATE TABLE player_pair_blocks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  blocker_player_id uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  blocked_player_id uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  idempotency_key text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  revoked_at timestamptz,
+  UNIQUE (blocker_player_id, idempotency_key),
+  CHECK (blocker_player_id <> blocked_player_id),
+  CHECK (revoked_at IS NULL OR revoked_at >= created_at)
 );
 
 CREATE TABLE devices (
@@ -127,6 +181,15 @@ CREATE TABLE round_participants (
   CHECK (incubation_ends_at IS NULL OR incubation_ends_at > infected_at),
   CHECK ((state IN ('zombie_incubating', 'zombie_active')) = (infected_at IS NOT NULL)),
   CHECK ((state = 'zombie_incubating') = (incubation_ends_at IS NOT NULL))
+);
+
+CREATE TABLE round_forfeits (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  participant_id uuid NOT NULL UNIQUE REFERENCES round_participants(id) ON DELETE CASCADE,
+  reason forfeit_reason NOT NULL,
+  idempotency_key text NOT NULL,
+  forfeited_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  UNIQUE (participant_id, idempotency_key)
 );
 
 CREATE TABLE proximity_evidence (
@@ -260,11 +323,34 @@ CREATE TABLE security_audits (
   subject_id uuid,
   request_id text,
   outcome audit_outcome NOT NULL,
-  context privacy_safe_jsonb NOT NULL DEFAULT '{}'::jsonb,
+  redacted_context privacy_safe_jsonb NOT NULL DEFAULT '{}'::jsonb,
   CHECK (char_length(actor_type) BETWEEN 1 AND 50),
   CHECK (char_length(action) BETWEEN 1 AND 100),
   CHECK (char_length(subject_type) BETWEEN 1 AND 100)
 );
+
+CREATE FUNCTION purge_expired_security_audits()
+RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  deleted_count bigint;
+BEGIN
+  PERFORM set_config('zombio.audit_retention', 'enabled', true);
+  DELETE FROM public.security_audits
+  WHERE occurred_at < clock_timestamp() - interval '30 days';
+  GET DIAGNOSTICS deleted_count = ROW_COUNT;
+  RETURN deleted_count;
+END;
+$$;
+
+ALTER FUNCTION purge_expired_security_audits()
+  OWNER TO zombio_audit_retention;
+REVOKE ALL ON FUNCTION purge_expired_security_audits() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION purge_expired_security_audits()
+  TO zombio_audit_retention;
 
 CREATE TABLE account_deletion_requests (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -294,6 +380,9 @@ CREATE INDEX notification_outbox_ready_idx
   WHERE locked_at IS NULL;
 CREATE INDEX abuse_reports_status_time_idx ON abuse_reports (status, created_at);
 CREATE INDEX security_audits_time_idx ON security_audits (occurred_at);
+CREATE UNIQUE INDEX one_active_pair_block
+  ON player_pair_blocks (blocker_player_id, blocked_player_id)
+  WHERE revoked_at IS NULL;
 
 CREATE TRIGGER accounts_set_updated_at
 BEFORE UPDATE ON accounts FOR EACH ROW EXECUTE FUNCTION set_updated_at();
@@ -310,9 +399,13 @@ BEFORE UPDATE OR DELETE ON round_events FOR EACH ROW EXECUTE FUNCTION reject_mut
 CREATE TRIGGER security_audits_append_only
 BEFORE UPDATE OR DELETE ON security_audits FOR EACH ROW EXECUTE FUNCTION reject_mutation();
 
+GRANT USAGE ON SCHEMA public TO zombio_app, zombio_audit_retention;
+GRANT SELECT, INSERT ON security_audits TO zombio_app;
+GRANT SELECT, DELETE ON security_audits TO zombio_audit_retention;
+
 COMMENT ON TABLE proximity_evidence IS
   'Privacy-safe decision evidence only. Raw device positions live in Redis for the contract TTL and never enter PostgreSQL.';
 COMMENT ON TABLE round_events IS
   'Append-only authoritative gameplay events retained for the contract round-event interval; payload domain rejects coordinate-shaped keys.';
 COMMENT ON TABLE security_audits IS
-  'Append-only security decisions retained for the contract audit interval; context domain rejects coordinate-shaped keys.';
+  'Append-only redacted security decisions retained for 30 days; context domain rejects coordinate-shaped keys.';

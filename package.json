@@ -5,11 +5,17 @@
   "description": "Server-authoritative location game monorepo",
   "packageManager": "pnpm@11.9.0",
   "engines": {
-    "node": ">=22.18.0"
+    "node": "22.18.0"
+  },
+  "markdownlint-cli2": {
+    "config": {
+      "no-multiple-blanks": false
+    }
   },
   "scripts": {
     "build": "turbo run build",
-    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "check": "pnpm typecheck && pnpm lint && pnpm test:unit",
+    "check:validation-contract": "node scripts/check-validation-contract.mjs",
     "db:migrate": "tsx packages/database/src/cli.ts up",
     "dev": "turbo run dev --parallel",
     "dev:admin": "pnpm --filter @zombio/admin dev",
@@ -20,18 +26,21 @@
     "format:check": "prettier --check apps packages tools infra package.json pnpm-workspace.yaml eslint.config.mjs prettier.config.mjs tsconfig.base.json turbo.json vitest.workspace.ts docker-compose.yml",
     "lint": "eslint apps packages tools",
     "mobile:config": "pnpm --dir apps/mobile exec expo config --type public",
-    "test": "vitest run",
-    "test:admin": "vitest run apps/admin --passWithNoTests",
-    "test:api": "vitest run apps/api --passWithNoTests",
-    "test:contracts": "vitest run packages/contracts",
-    "test:database": "vitest run packages/database",
-    "test:e2e": "vitest run tests/e2e --passWithNoTests",
-    "test:game-engine": "vitest run packages/game-engine --passWithNoTests",
-    "test:integration": "vitest run tests/integration --passWithNoTests",
-    "test:location": "vitest run packages/location --passWithNoTests",
-    "test:mobile": "vitest run apps/mobile --passWithNoTests",
-    "test:notifications": "vitest run packages/notifications --passWithNoTests",
-    "test:test-support": "vitest run packages/test-support",
+    "test": "pnpm test:unit",
+    "test:admin": "vitest run --project admin",
+    "test:api": "vitest run --project api --passWithNoTests",
+    "test:contracts": "vitest run --project contracts",
+    "test:database": "vitest run --project database",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:game-engine": "vitest run --project game-engine --passWithNoTests",
+    "test:integration": "node scripts/run-integration.mjs",
+    "test:load": "vitest run --project load --passWithNoTests",
+    "test:location": "vitest run --project location --passWithNoTests",
+    "test:mobile": "vitest run --project mobile",
+    "test:notifications": "vitest run --project notifications --passWithNoTests",
+    "test:policy": "vitest run --project policy --passWithNoTests",
+    "test:test-support": "vitest run --project test-support",
+    "test:unit": "vitest run --project contracts --project database --project test-support --project game-engine --project api --project location --project notifications --project load --project mobile --project admin",
     "typecheck": "turbo run typecheck",
     "validate": "pnpm check && pnpm mobile:config && pnpm docker:config",
     "validate:foundation": "./scripts/validate-foundation.sh"
@@ -53,6 +62,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.3",
     "jsdom": "29.1.1",
+    "markdownlint-cli2": "0.23.1",
     "msw": "2.15.0",
     "prettier": "3.9.6",
     "react-test-renderer": "19.2.3",
