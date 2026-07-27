@@ -1,17 +1,22 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { PushPayload } from '@zombio/contracts';
-import { AppState, Linking } from 'react-native';
 import { useEffect, useRef, useState } from 'react';
 
 import { ApiClient, type Account, type RoundList, type RoundState } from './api';
+import { attestAdultEligibility } from './auth/adult-eligibility';
 import { SessionStore } from './auth/session-store';
 import { PlayerClientError, publicErrorMessage } from './errors';
 import { createIdempotencyKey } from './ids';
-import { LocationController } from './location/location-service';
-import { observePushPayloads, registerPushDevice } from './notifications';
+import { getDefaultLocationController, LocationController } from './location/location-service';
+import {
+  configurePushPresentation,
+  observePushPayloads,
+  registerPushDevice,
+} from './notifications';
+import type { MobilePlatformPorts } from './platform/ports';
+import { getMobilePlatformPorts } from './platform/runtime';
 import { RoundSocket } from './realtime/round-socket';
 import { BlockStore } from './state/block-store';
-import { EMPTY_LIVE_ROUND, parseInviteRoundId, type LiveRound } from './state/game-state';
+import { EMPTY_LIVE_ROUND, parseRoundInvite, type LiveRound } from './state/game-state';
 
 const CONSENT_KEY = 'zombio.location-consent.v1';
 
@@ -21,6 +26,8 @@ export type ReportCategory =
   'cheating' | 'harassment' | 'inappropriate_name' | 'other' | 'unsafe_behavior';
 
 export interface RegistrationInput {
+  readonly confirmsAdult: boolean;
+  readonly dateOfBirth: string;
   readonly displayName: string;
   readonly email: string;
   readonly password: string;
@@ -31,6 +38,7 @@ export interface PlayerClientModel {
   readonly busy: boolean;
   readonly connectionState: ConnectionState;
   readonly errorMessage: string | null;
+  readonly inviteCode: string | null;
   readonly inviteRoundId: string | null;
   readonly liveRound: LiveRound;
   readonly locationConsent: boolean;
@@ -60,17 +68,43 @@ export interface PlayerClientModel {
   readonly withdrawLocationConsent: () => Promise<void>;
 }
 
-export function usePlayerClient(): PlayerClientModel {
-  const sessions = useRef(new SessionStore()).current;
-  const api = useRef(new ApiClient(sessions)).current;
-  const location = useRef(new LocationController()).current;
-  const blocks = useRef(new BlockStore()).current;
+interface PlayerClientRuntime {
+  readonly api: ApiClient;
+  readonly blocks: BlockStore;
+  readonly location: LocationController;
+  readonly ports: MobilePlatformPorts;
+  readonly sessions: SessionStore;
+}
+
+function createPlayerClientRuntime(ports: MobilePlatformPorts): PlayerClientRuntime {
+  const sessions = new SessionStore(ports.secureStorage);
+  const api = new ApiClient(sessions);
+  const defaultPorts = getMobilePlatformPorts();
+  return {
+    api,
+    blocks: new BlockStore(ports.storage),
+    location:
+      ports === defaultPorts
+        ? getDefaultLocationController()
+        : new LocationController(ports, () => api),
+    ports,
+    sessions,
+  };
+}
+
+export function usePlayerClient(
+  injectedPorts: MobilePlatformPorts = getMobilePlatformPorts(),
+): PlayerClientModel {
+  const runtimeRef = useRef<PlayerClientRuntime | null>(null);
+  runtimeRef.current ??= createPlayerClientRuntime(injectedPorts);
+  const { api, blocks, location, ports, sessions } = runtimeRef.current;
   const socketRef = useRef<RoundSocket | null>(null);
   const liveRoundRef = useRef<LiveRound>(EMPTY_LIVE_ROUND);
   const [account, setAccount] = useState<Account | null>(null);
   const [busy, setBusy] = useState(false);
   const [connectionState, setConnectionState] = useState<ConnectionState>('offline');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [inviteRoundId, setInviteRoundId] = useState<string | null>(null);
   const [liveRound, setLiveRound] = useState<LiveRound>(EMPTY_LIVE_ROUND);
   const [locationConsent, setLocationConsent] = useState(true);
@@ -102,6 +136,9 @@ export function usePlayerClient(): PlayerClientModel {
     liveRoundRef.current = next;
     setLiveRound(next);
     socketRef.current?.start(snapshot.round.id, snapshot);
+    if (snapshot.round.status === 'completed' || !snapshot.self) {
+      void location.stop('round-ended');
+    }
   };
 
   const loadAccount = async (): Promise<void> => {
@@ -111,23 +148,30 @@ export function usePlayerClient(): PlayerClientModel {
   };
 
   useEffect(() => {
-    socketRef.current = new RoundSocket(api, sessions, {
-      onConnectionState: setConnectionState,
-      onLiveRound: (next) => {
-        liveRoundRef.current = next;
-        setLiveRound(next);
-        if (next.roundState?.round.status === 'completed') {
+    configurePushPresentation(ports);
+    socketRef.current = new RoundSocket(
+      api,
+      sessions,
+      {
+        onConnectionState: setConnectionState,
+        onLiveRound: (next) => {
+          liveRoundRef.current = next;
+          setLiveRound(next);
+          if (next.roundState?.round.status === 'completed') {
+            void location.stop('round-ended');
+          }
+        },
+        onRoundEnded: () => {
           void location.stop('round-ended');
-        }
+        },
       },
-      onRoundEnded: () => {
-        void location.stop('round-ended');
-      },
-    });
+      undefined,
+      ports.socketTransport,
+    );
 
     let active = true;
     const bootstrap = async () => {
-      const consent = await AsyncStorage.getItem(CONSENT_KEY);
+      const consent = await ports.storage.getItem(CONSENT_KEY);
       if (active) {
         setLocationConsent(consent !== 'withdrawn');
       }
@@ -148,26 +192,27 @@ export function usePlayerClient(): PlayerClientModel {
       if (!url) {
         return;
       }
-      const roundId = parseInviteRoundId(url);
-      if (roundId) {
-        setInviteRoundId(roundId);
+      const invite = parseRoundInvite(url);
+      if (invite) {
+        setInviteCode(invite.inviteCode);
+        setInviteRoundId(invite.roundId);
       }
     };
-    void Linking.getInitialURL().then(readInvite);
-    const linkingSubscription = Linking.addEventListener('url', ({ url }) => readInvite(url));
-    const appStateSubscription = AppState.addEventListener('change', (state) => {
+    void ports.linking.getInitialUrl().then(readInvite);
+    const stopLinkingObserver = ports.linking.observe(readInvite);
+    const stopLifecycleObserver = ports.lifecycle.observe((state) => {
       if (state === 'active') {
         socketRef.current?.reconnectNow();
       }
     });
     const stopPushObserver = observePushPayloads((payload) => {
       void handlePush(payload);
-    });
+    }, ports);
 
     return () => {
       active = false;
-      linkingSubscription.remove();
-      appStateSubscription.remove();
+      stopLinkingObserver();
+      stopLifecycleObserver();
       stopPushObserver();
       socketRef.current?.stop();
       socketRef.current = null;
@@ -187,8 +232,19 @@ export function usePlayerClient(): PlayerClientModel {
 
   const register = async (input: RegistrationInput): Promise<void> => {
     await run(async () => {
+      let adultEligibility: ReturnType<typeof attestAdultEligibility>;
+      try {
+        adultEligibility = attestAdultEligibility(input.dateOfBirth, input.confirmsAdult);
+      } catch (error) {
+        throw new PlayerClientError(
+          error instanceof Error ? error.message : 'Enter a valid date of birth.',
+          { code: 'VALIDATION_FAILED' },
+        );
+      }
       await api.createAccount({
-        ...input,
+        displayName: input.displayName,
+        email: input.email,
+        password: input.password,
         consent: {
           termsVersion: '1',
           privacyVersion: '1',
@@ -200,7 +256,13 @@ export function usePlayerClient(): PlayerClientModel {
         password: input.password,
         deviceId: await sessions.deviceId(),
       });
-      await AsyncStorage.setItem(CONSENT_KEY, 'accepted');
+      const eligibilityReceipt = await api.setAdultEligibility(adultEligibility);
+      if (eligibilityReceipt.status !== 'eligible') {
+        throw new PlayerClientError('This account is not eligible for play.', {
+          code: 'VALIDATION_FAILED',
+        });
+      }
+      await ports.storage.setItem(CONSENT_KEY, 'accepted');
       setLocationConsent(true);
       await loadAccount();
       setNotice('Account created. Location remains off until you join an active round.');
@@ -246,11 +308,19 @@ export function usePlayerClient(): PlayerClientModel {
           code: 'CONSENT_REQUIRED',
         });
       }
-      await api.joinRound(roundId, { idempotencyKey: createIdempotencyKey('join-round') });
-      const snapshot = await api.getRound(roundId);
+      const parsedInvite = parseRoundInvite(roundId);
+      const resolvedRoundId = parsedInvite?.roundId ?? roundId;
+      const resolvedInviteCode =
+        parsedInvite?.inviteCode ?? (inviteRoundId === resolvedRoundId ? inviteCode : null);
+      await api.joinRound(
+        resolvedRoundId,
+        { idempotencyKey: createIdempotencyKey('join-round') },
+        resolvedInviteCode,
+      );
+      const snapshot = await api.getRound(resolvedRoundId);
       applySnapshot(snapshot);
       if (snapshot.round.status === 'active') {
-        const permission = await location.start(roundId);
+        const permission = await location.start(resolvedRoundId);
         if (!permission.granted) {
           throw new PlayerClientError(
             'Location access is required during an active round. You are joined, but tracking is off.',
@@ -258,6 +328,7 @@ export function usePlayerClient(): PlayerClientModel {
           );
         }
       }
+      setInviteCode(null);
       setInviteRoundId(null);
       setNotice(
         snapshot.round.status === 'active'
@@ -269,7 +340,7 @@ export function usePlayerClient(): PlayerClientModel {
 
   const enableAlerts = async (): Promise<void> => {
     await run(async () => {
-      const result = await registerPushDevice(api, sessions);
+      const result = await registerPushDevice(api, sessions, ports);
       if (!result.granted) {
         throw new PlayerClientError(
           result.reason === 'simulator'
@@ -317,26 +388,40 @@ export function usePlayerClient(): PlayerClientModel {
 
   const forfeit = async (): Promise<void> => {
     await run(async () => {
+      const roundId = liveRoundRef.current.roundState?.round.id;
+      if (!roundId) {
+        throw new PlayerClientError('That action is not available now.', { code: 'UNKNOWN' });
+      }
       socketRef.current?.stop();
       await location.stop('forfeit');
+      setConnectionState('offline');
+      await api.forfeitRound(roundId, {
+        reason: 'player_request',
+        idempotencyKey: createIdempotencyKey('forfeit-round'),
+      });
       liveRoundRef.current = EMPTY_LIVE_ROUND;
       setLiveRound(EMPTY_LIVE_ROUND);
-      setConnectionState('offline');
-      setNotice('Forfeit recorded on this device. Location tracking stopped.');
+      setNotice('Forfeit accepted by the server. Location tracking stopped.');
     });
   };
 
   const withdrawLocationConsent = async (): Promise<void> => {
     await run(async () => {
+      socketRef.current?.stop();
       await location.stop('consent-withdrawn');
-      await AsyncStorage.setItem(CONSENT_KEY, 'withdrawn');
+      await ports.storage.setItem(CONSENT_KEY, 'withdrawn');
       setLocationConsent(false);
-      setNotice('Location consent withdrawn. Tracking stopped.');
+      setConnectionState('offline');
+      await api.withdrawConsent({
+        consent: 'location_processing',
+        idempotencyKey: createIdempotencyKey('withdraw-location-consent'),
+      });
+      setNotice('Location consent withdrawal accepted. Tracking stopped.');
     });
   };
 
   const enableLocationConsent = async (): Promise<void> => {
-    await AsyncStorage.setItem(CONSENT_KEY, 'accepted');
+    await ports.storage.setItem(CONSENT_KEY, 'accepted');
     setLocationConsent(true);
     setNotice(
       'Location consent accepted. Permission is requested only when you join an active round.',
@@ -355,9 +440,13 @@ export function usePlayerClient(): PlayerClientModel {
         await blocks.block(playerId);
         socketRef.current?.stop();
         await location.stop('blocked');
+        setConnectionState('offline');
+        await api.createSafetyBlock({
+          blockedPlayerId: playerId,
+          idempotencyKey: createIdempotencyKey('safety-block'),
+        });
         liveRoundRef.current = EMPTY_LIVE_ROUND;
         setLiveRound(EMPTY_LIVE_ROUND);
-        setConnectionState('offline');
       }
       await api.reportPlayer({
         reportedPlayerId: playerId,
@@ -366,11 +455,7 @@ export function usePlayerClient(): PlayerClientModel {
         description,
         idempotencyKey: createIdempotencyKey('abuse-report'),
       });
-      setNotice(
-        block
-          ? 'Report received and the player was blocked on this device. Tracking stopped.'
-          : 'Report received.',
-      );
+      setNotice(block ? 'Report and safety block accepted. Tracking stopped.' : 'Report received.');
     });
   };
 
@@ -394,6 +479,7 @@ export function usePlayerClient(): PlayerClientModel {
     busy,
     connectionState,
     errorMessage,
+    inviteCode,
     inviteRoundId,
     liveRound,
     locationConsent,
