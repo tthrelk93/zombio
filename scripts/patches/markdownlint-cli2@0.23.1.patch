@@ -1,0 +1,16 @@
+diff --git a/markdownlint-cli2.mjs b/markdownlint-cli2.mjs
+index 42cf43a..cc5a211 100644
+--- a/markdownlint-cli2.mjs
++++ b/markdownlint-cli2.mjs
+@@ -768,7 +768,10 @@ const lintFiles = (
+     const options = {
+       "files": filteredFiles,
+       "strings": filteredStrings,
+-      "config": markdownlintConfig || markdownlintOptions?.config,
++      "config": markdownlintConfig || markdownlintOptions?.config ||
++        JSON.parse(
++          fsNode.readFileSync(pathDefault.join(context.baseDir, "package.json"), utf8)
++        )["markdownlint-cli2"]?.config,
+       "configParsers": parsers,
+       // @ts-ignore
+       "customRules": markdownlintOptions.customRules,
