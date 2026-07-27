@@ -109,7 +109,7 @@ export class RedisTransientLocationStore implements TransientLocationStore {
 
   async put(sample: RawLocationSample, ttlMs: number): Promise<void> {
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > LOCATION_POLICY.transientTtlMs) {
-      throw new RangeError('Location TTL exceeds the five-minute privacy boundary');
+      throw new RangeError('Location TTL exceeds the raw-location privacy boundary');
     }
     const key = this.key(sample.roundId, sample.playerId);
     const samples = decode(await this.client.get(key))

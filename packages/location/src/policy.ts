@@ -1,12 +1,14 @@
+import { GAME_RULES, RETENTION } from '@zombio/contracts';
+
 export const LOCATION_POLICY = {
-  transientTtlMs: 5 * 60_000,
+  transientTtlMs: RETENTION.rawLocationRedisTtlMs,
   requiredSamplePairs: 3,
   maximumPairSkewMs: 3_000,
   maximumClockSkewMs: 5_000,
   maximumBatchAgeMs: 15_000,
-  maximumHorizontalAccuracyMeters: 9.144,
-  proximityThresholdMeters: 9.144,
-  proximityEvidenceTtlMs: 30_000,
+  maximumHorizontalAccuracyMeters: GAME_RULES.maximumAcceptedHorizontalAccuracyMeters,
+  proximityThresholdMeters: GAME_RULES.infectionRadiusMeters,
+  proximityEvidenceTtlMs: GAME_RULES.proximityEvidenceMaxAgeMs,
   maximumPlausibleSpeedMetersPerSecond: 55,
   infectionAttemptIntervalMs: 10_000,
   firstLocationWarningMs: 60_000,
