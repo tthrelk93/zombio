@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": "../..",
+    "lib": ["ES2022", "DOM"],
+    "noEmit": true,
+    "paths": {
+      "@zombio/contracts": ["packages/contracts/src/index.ts"]
+    },
+    "types": ["node"]
+  },
+  "include": ["mobile.ts"]
+}

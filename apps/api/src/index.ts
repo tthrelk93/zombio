@@ -10,4 +10,9 @@ export const defaultApiRuntimeConfig: ApiRuntimeConfig = {
   port: SERVICE_PORTS.api,
 };
 
-// Route registration and process startup belong to the API implementation node.
+export {
+  ADULT_ELIGIBILITY_PROOF_TTL_MS,
+  registerAdultEligibilityProofRoute,
+} from './modules/auth/adult-eligibility';
+
+// Process startup and authenticated route registration belong to later API implementation nodes.

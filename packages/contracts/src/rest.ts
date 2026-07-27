@@ -24,11 +24,21 @@ export const ConsentSchema = z.object({
   locationProcessingAcceptedAt: TimestampSchema,
 });
 
+export const PreRegistrationEligibilityProofRequestSchema = z.object({
+  dateOfBirth: z.iso.date(),
+});
+
+export const PreRegistrationEligibilityProofResponseSchema = z.object({
+  adultEligibilityToken: OpaqueTokenSchema,
+  expiresAt: TimestampSchema,
+});
+
 export const CreateAccountRequestSchema = z.object({
   email: EmailSchema,
   password: z.string().min(12).max(256),
   displayName: DisplayNameSchema,
   consent: ConsentSchema,
+  adultEligibilityToken: OpaqueTokenSchema,
 });
 
 export const AccountSchema = z.object({
@@ -116,6 +126,7 @@ export const RoundListSchema = z.object({
 });
 
 export const JoinRoundRequestSchema = z.object({
+  inviteCode: z.string().trim().min(1).max(128),
   idempotencyKey: IdempotencyKeySchema,
 });
 
@@ -254,6 +265,13 @@ export const EmptyResponseSchema = z.null();
 
 export const REST_ROUTES = {
   health: { method: 'GET', path: '/health', response: HealthSchema },
+  createPreRegistrationEligibilityProof: {
+    method: 'POST',
+    path: '/api/v1/adult-eligibility-proofs',
+    authentication: 'none',
+    body: PreRegistrationEligibilityProofRequestSchema,
+    response: PreRegistrationEligibilityProofResponseSchema,
+  },
   createAccount: {
     method: 'POST',
     path: '/api/v1/accounts',

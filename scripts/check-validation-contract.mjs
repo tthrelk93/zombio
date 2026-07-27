@@ -26,7 +26,7 @@ const mobilePackage = await readJson('apps/mobile/package.json');
 const adminPackage = await readJson('apps/admin/package.json');
 const workspace = await readFile(new URL('../vitest.workspace.ts', import.meta.url), 'utf8');
 
-for (const script of [
+const namedProjectScripts = [
   'check:validation-contract',
   'test:unit',
   'test:api',
@@ -35,9 +35,13 @@ for (const script of [
   'test:location',
   'test:notifications',
   'test:policy',
-]) {
+];
+for (const script of namedProjectScripts) {
   if (typeof rootPackage.scripts?.[script] !== 'string') {
     fail(`missing root script ${script}`);
+  }
+  if (rootPackage.scripts[script].includes('--passWithNoTests')) {
+    fail(`${script} must fail when its project collects zero tests`);
   }
 }
 if (rootPackage.scripts['test:unit'].includes('--project policy')) {
@@ -77,17 +81,63 @@ for (const name of [
     fail(`missing named Vitest project ${name}`);
   }
 }
+if (!workspace.includes("include: ['test/**/*.test.ts', 'src/**/*.test.ts']")) {
+  fail('the API unit project must discover tests below both test/ and src/');
+}
+for (const excludedSuite of [
+  'test/validation-contract/**/*.test.ts',
+  'test/integration/**/*.test.ts',
+]) {
+  if (!workspace.includes(excludedSuite)) {
+    fail(`the API unit project must exclude ${excludedSuite}`);
+  }
+}
 
 const requiredFiles = [
   'apps/admin/playwright.config.ts',
   'apps/admin/test/shell.test.tsx',
+  'apps/api/src/modules/accounts/contracts.test.ts',
+  'apps/api/src/modules/auth/adult-eligibility.test.ts',
+  'apps/api/src/modules/auth/adult-eligibility.ts',
+  'apps/api/src/modules/location/contracts.test.ts',
+  'apps/api/src/modules/notifications/contracts.test.ts',
+  'apps/api/src/modules/rounds/contracts.test.ts',
+  'apps/api/src/modules/safety/contracts.test.ts',
+  'apps/api/test/integration/admin-simulation/canary.test.ts',
+  'apps/api/test/integration/game-runtime/canary.test.ts',
   'apps/api/vitest.integration.config.ts',
   'apps/api/test/validation-contract/real-services.test.ts',
+  'apps/mobile/src/api.ts',
   'apps/mobile/test/config.test.ts',
+  'packages/game-engine/test/canary.test.ts',
+  'packages/location/test/canary.test.ts',
+  'packages/notifications/test/canary.test.ts',
   'packages/test-support/src/real-services.ts',
+  'scripts/validation-contract-canaries/mobile.ts',
+  'scripts/validation-contract-canaries/mobile.tsconfig.json',
+  'scripts/validation-contract-canaries/policy.test.ts',
+  'scripts/validation-contract-canaries/server.ts',
+  'scripts/validation-contract-canaries/server.tsconfig.json',
+  'tools/load/test/canary.test.ts',
 ];
 for (const relativePath of requiredFiles) {
   await access(new URL(`../${relativePath}`, import.meta.url), constants.R_OK);
+}
+
+for (const relativePath of [
+  'apps/api/src/modules/auth/adult-eligibility.ts',
+  'apps/mobile/src/api.ts',
+  'scripts/validation-contract-canaries/mobile.ts',
+  'scripts/validation-contract-canaries/server.ts',
+]) {
+  const source = await readFile(new URL(`../${relativePath}`, import.meta.url), 'utf8');
+  if (
+    !source.includes('PreRegistrationEligibilityProofRequestSchema') ||
+    !source.includes('PreRegistrationEligibilityProofResponseSchema') ||
+    !source.includes("from '@zombio/contracts'")
+  ) {
+    fail(`${relativePath} must consume the preregistration schemas from @zombio/contracts`);
+  }
 }
 
 const entrypoints = {
