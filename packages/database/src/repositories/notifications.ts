@@ -5,9 +5,7 @@ import type { Database } from '../schema';
 
 type JsonPrimitive = boolean | null | number | string;
 export type NotificationJson =
-  | JsonPrimitive
-  | readonly NotificationJson[]
-  | { readonly [key: string]: NotificationJson };
+  JsonPrimitive | readonly NotificationJson[] | { readonly [key: string]: NotificationJson };
 
 export interface RegisterDeviceTokenInput {
   readonly accountId: string;

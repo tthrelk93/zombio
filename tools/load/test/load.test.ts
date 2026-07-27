@@ -32,9 +32,9 @@ describe('load simulation configuration', () => {
   });
 
   it('rejects an active population larger than enrollment', () => {
-    expect(() =>
-      parseSimulationConfig(['smoke', '--players', '10', '--active', '11']),
-    ).toThrow('--active cannot exceed --players');
+    expect(() => parseSimulationConfig(['smoke', '--players', '10', '--active', '11'])).toThrow(
+      '--active cannot exceed --players',
+    );
   });
 });
 

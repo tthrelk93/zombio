@@ -25,9 +25,7 @@ function payload() {
   } as const;
 }
 
-function createWorkerRepository(
-  claim: ClaimedOutboxNotification,
-): NotificationWorkerRepository & {
+function createWorkerRepository(claim: ClaimedOutboxNotification): NotificationWorkerRepository & {
   attempts: Array<Parameters<NotificationWorkerRepository['recordAttempt']>[0]>;
   retries: Date[];
   removed: string[];

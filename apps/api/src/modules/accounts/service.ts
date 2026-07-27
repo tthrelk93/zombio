@@ -181,10 +181,7 @@ export class AccountService {
     }
   }
 
-  async createAccount(
-    input: CreateAccountInput,
-    requestId: string,
-  ): Promise<AccountView> {
+  async createAccount(input: CreateAccountInput, requestId: string): Promise<AccountView> {
     const now = this.clock.now();
     this.assertCurrentConsent(input.consent, now);
     const decision = await this.eligibility.verify(input.adultEligibilityToken, now);

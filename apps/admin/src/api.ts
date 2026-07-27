@@ -165,7 +165,7 @@ export class AdminApiClient {
 
   constructor(options: ApiClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/u, '');
-    this.fetcher = options.fetcher ?? fetch;
+    this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
     this.developmentEnabled = developmentToolsEnabled(options.developmentGate);
   }
 
@@ -318,7 +318,11 @@ export class AdminApiClient {
     input: MoveSimulatedParticipantInput,
   ): Promise<SimulatedParticipant> {
     const administrator = requireSimulationRound(session, this.developmentEnabled, round);
-    if (!Number.isSafeInteger(input.stepMeters) || input.stepMeters < 0 || input.stepMeters > 1_000) {
+    if (
+      !Number.isSafeInteger(input.stepMeters) ||
+      input.stepMeters < 0 ||
+      input.stepMeters > 1_000
+    ) {
       throw new Error('Simulated movement must be between 0 and 1,000 whole meters.');
     }
     const payload = await this.request(
@@ -347,11 +351,7 @@ export class AdminApiClient {
     }));
   }
 
-  async suspendPlayer(
-    session: AdminSession,
-    playerId: string,
-    auditReason: string,
-  ): Promise<void> {
+  async suspendPlayer(session: AdminSession, playerId: string, auditReason: string): Promise<void> {
     const administrator = requireAdministrator(session);
     await this.request(`/api/v1/admin/players/${playerId}/moderation-actions`, {
       method: 'POST',

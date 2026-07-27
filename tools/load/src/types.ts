@@ -3,13 +3,7 @@ import type { ClientWebSocketMessage } from '@zombio/contracts';
 export type LoadProfile = 'smoke' | 'benchmark';
 
 export type ScenarioName =
-  | 'enrollment'
-  | 'location'
-  | 'gameplay'
-  | 'reconnect'
-  | 'timer'
-  | 'notification'
-  | 'retention';
+  'enrollment' | 'location' | 'gameplay' | 'reconnect' | 'timer' | 'notification' | 'retention';
 
 export const SCENARIO_NAMES: readonly ScenarioName[] = [
   'enrollment',

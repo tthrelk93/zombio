@@ -37,6 +37,33 @@ function createClient(fetcher = vi.fn<typeof fetch>()) {
 }
 
 describe('AdminApiClient enforcement guards', () => {
+  it('binds the default fetch implementation to the browser receiver', async () => {
+    const browserFetch = vi.fn(function (this: typeof globalThis) {
+      if (this !== globalThis) {
+        throw new TypeError('Illegal invocation');
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ rounds: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', browserFetch);
+    try {
+      const client = new AdminApiClient({
+        baseUrl: 'https://api.example.test',
+        developmentGate: { viteDevelopmentMode: true, toolsFlag: 'enabled' },
+      });
+
+      await client.listRounds(session);
+
+      expect(browserFetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('does not send a suspension without an audit reason', async () => {
     const fetcher = vi.fn<typeof fetch>();
     const client = createClient(fetcher);

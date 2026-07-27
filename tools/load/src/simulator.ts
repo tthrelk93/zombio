@@ -20,7 +20,10 @@ interface LocationSample {
 }
 
 class TransientLocationStore {
-  private readonly entries = new Map<number, { expiresAtMs: number; samples: readonly LocationSample[] }>();
+  private readonly entries = new Map<
+    number,
+    { expiresAtMs: number; samples: readonly LocationSample[] }
+  >();
 
   put(playerIndex: number, samples: readonly LocationSample[], nowMs: number): void {
     this.entries.set(playerIndex, {
@@ -90,7 +93,9 @@ function assertLocationBatch(
     'Every active location submission must contain three rolling samples',
   );
   invariants.check(
-    batch.every((sample, index) => index === 0 || sample.sequence === batch[index - 1]!.sequence + 1),
+    batch.every(
+      (sample, index) => index === 0 || sample.sequence === batch[index - 1]!.sequence + 1,
+    ),
     'location-sequence',
     'Rolling location samples must have contiguous sequence numbers',
   );
@@ -142,8 +147,9 @@ function runGameplay(
 ): void {
   const oracle = new RuleOracle();
   const attemptId = ids.next();
-  const separationMeters = 1 + ((operation * 37 + seed) >>> 0) % 8;
-  const acceptedByOracle = separationMeters <= GAME_RULES.infectionRadiusMeters && oracle.startInfection(nowMs);
+  const separationMeters = 1 + (((operation * 37 + seed) >>> 0) % 8);
+  const acceptedByOracle =
+    separationMeters <= GAME_RULES.infectionRadiusMeters && oracle.startInfection(nowMs);
   invariants.check(
     acceptedByOracle,
     'rule-proximity-eligibility',
@@ -163,7 +169,10 @@ function runGameplay(
     'notification-coordinate-boundary',
     'Notifications must never contain coordinate fields',
   );
-  metrics.record('notification', deterministicLatency('notification', counters.notifications, seed));
+  metrics.record(
+    'notification',
+    deterministicLatency('notification', counters.notifications, seed),
+  );
   counters.notifications += 1;
 
   const shouldReverse = operation % 2 === 0;
@@ -209,7 +218,10 @@ function runGameplay(
     'notification-resolution-coordinate-boundary',
     'Resolution notifications must never contain coordinate fields',
   );
-  metrics.record('notification', deterministicLatency('notification', counters.notifications, seed));
+  metrics.record(
+    'notification',
+    deterministicLatency('notification', counters.notifications, seed),
+  );
   counters.notifications += 1;
 }
 

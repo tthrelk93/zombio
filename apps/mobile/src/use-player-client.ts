@@ -71,10 +71,7 @@ export interface PlayerClientModel {
     block: boolean,
   ) => Promise<void>;
   readonly reverseInfection: () => Promise<void>;
-  readonly verifyAdultEligibility: (
-    dateOfBirth: string,
-    confirmsAdult: boolean,
-  ) => Promise<void>;
+  readonly verifyAdultEligibility: (dateOfBirth: string, confirmsAdult: boolean) => Promise<void>;
   readonly withdrawLocationConsent: () => Promise<void>;
 }
 
@@ -354,13 +351,10 @@ export function usePlayerClient(
           code: 'VALIDATION_FAILED',
         });
       }
-      await api.joinRound(
-        resolvedRoundId,
-        {
-          idempotencyKey: createIdempotencyKey('join-round'),
-          inviteCode: resolvedInviteCode,
-        },
-      );
+      await api.joinRound(resolvedRoundId, {
+        idempotencyKey: createIdempotencyKey('join-round'),
+        inviteCode: resolvedInviteCode,
+      });
       const snapshot = await api.getRound(resolvedRoundId);
       applySnapshot(snapshot);
       if (snapshot.round.status === 'active') {

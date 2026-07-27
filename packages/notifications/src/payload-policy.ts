@@ -64,7 +64,9 @@ export function parsePrivacySafePushPayload(input: unknown): PushPayload {
   assertNoForbiddenFacts(input);
   const result = PushPayloadSchema.safeParse(input);
   if (!result.success) {
-    throw new PushPayloadPolicyError('Push payload does not match the shared notification contract');
+    throw new PushPayloadPolicyError(
+      'Push payload does not match the shared notification contract',
+    );
   }
   if (!hasSameShape(input, result.data)) {
     throw new PushPayloadPolicyError('Push payload contains fields outside the shared contract');

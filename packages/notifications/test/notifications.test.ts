@@ -85,7 +85,9 @@ describe('notification providers', () => {
   });
 
   it('sends only generic copy and opaque IDs through the Expo development adapter', async () => {
-    const sendPushNotificationsAsync = vi.fn().mockResolvedValue([{ status: 'ok', id: 'ticket-1' }]);
+    const sendPushNotificationsAsync = vi
+      .fn()
+      .mockResolvedValue([{ status: 'ok', id: 'ticket-1' }]);
     const getPushNotificationReceiptsAsync = vi
       .fn()
       .mockResolvedValue({ 'ticket-1': { status: 'ok' } });

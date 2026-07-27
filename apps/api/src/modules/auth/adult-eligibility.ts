@@ -56,7 +56,8 @@ export function registerAdultEligibilityProofRoute(
 ): void {
   const now = options.now ?? (() => new Date());
   const proofs =
-    options.proofs ?? (options.createToken === undefined ? defaultAdultEligibilityProofs : undefined);
+    options.proofs ??
+    (options.createToken === undefined ? defaultAdultEligibilityProofs : undefined);
 
   app.post(REST_ROUTES.createPreRegistrationEligibilityProof.path, async (request, reply) => {
     const parsed = PreRegistrationEligibilityProofRequestSchema.safeParse(request.body);

@@ -169,9 +169,7 @@ function OperationsWorkspace({ api, session, onSignedOut }: OperationsWorkspaceP
   const visiblePages: readonly { readonly id: Page; readonly label: string }[] = [
     { id: 'rounds', label: 'Rounds' },
     { id: 'invites', label: 'Invites' },
-    ...(api.isDevelopmentEnabled()
-      ? ([{ id: 'simulation', label: 'Simulation' }] as const)
-      : []),
+    ...(api.isDevelopmentEnabled() ? ([{ id: 'simulation', label: 'Simulation' }] as const) : []),
     { id: 'incidents', label: 'Incidents' },
     { id: 'audit', label: 'Audit' },
   ];
@@ -841,7 +839,9 @@ function SimulationPage({
                     id="sim-state"
                     value={initialState}
                     onChange={(event) =>
-                      setInitialState(event.target.value as AddSimulatedParticipantInput['initialState'])
+                      setInitialState(
+                        event.target.value as AddSimulatedParticipantInput['initialState'],
+                      )
                     }
                   >
                     <option value="survivor">Survivor</option>
@@ -890,15 +890,11 @@ function IncidentsPage({
       if (action === 'suspend') {
         await api.suspendPlayer(session, selected.reportedPlayerId, auditReason);
       } else if (action === 'forfeit') {
-        if (selected.roundId === null) throw new Error('This incident is not associated with a round.');
+        if (selected.roundId === null)
+          throw new Error('This incident is not associated with a round.');
         await api.forfeitPlayer(session, selected.roundId, selected.reportedPlayerId, auditReason);
       } else {
-        await api.dismissIncident(
-          session,
-          selected.reportedPlayerId,
-          selected.id,
-          auditReason,
-        );
+        await api.dismissIncident(session, selected.reportedPlayerId, selected.id, auditReason);
       }
       onNotice(`${humanizeIdentifier(action)} action accepted and audited.`);
       setAuditReason('');
@@ -1019,7 +1015,10 @@ function AuditPage({ events }: { readonly events: readonly AuditEvent[] }) {
       />
       <section className="card">
         {events.length === 0 ? (
-          <EmptyState title="No audit events" detail="No events are visible to this administrator." />
+          <EmptyState
+            title="No audit events"
+            detail="No events are visible to this administrator."
+          />
         ) : (
           <div className="table-scroll">
             <table>
