@@ -16,7 +16,7 @@ export const GAME_RULES = {
   incubationDurationMs: 60 * 60_000,
   proximityEvidenceMaxAgeMs: 30_000,
   locationSampleMaxAgeMs: 30_000,
-  maximumAcceptedHorizontalAccuracyMeters: 25,
+  maximumAcceptedHorizontalAccuracyMeters: 9.144,
   reversalAvailability: 'unlimited_during_window',
   immunityBeginsAt: 'reversal_accepted_at',
   incubationBeginsAt: 'infection_confirmed_at',
@@ -34,7 +34,8 @@ export const RETENTION = {
   refreshSessionMs: 30 * 24 * 60 * 60_000,
   pushDeliveryRecordMs: 30 * 24 * 60 * 60_000,
   roundEventMs: 400 * 24 * 60 * 60_000,
-  securityAuditMs: 400 * 24 * 60 * 60_000,
+  securityAuditMs: 30 * 24 * 60 * 60_000,
+  securityAuditContent: 'redacted_metadata_only',
   abuseReportMs: 2 * 365 * 24 * 60 * 60_000,
 } as const;
 
