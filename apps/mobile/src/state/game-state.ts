@@ -30,6 +30,11 @@ export interface EligibilityView {
   readonly role: string;
 }
 
+export interface ParsedRoundInvite {
+  readonly inviteCode: string | null;
+  readonly roundId: string;
+}
+
 export type RoundOutcome = 'infected' | 'no-winner' | 'ongoing' | 'winner';
 
 export const EMPTY_LIVE_ROUND: LiveRound = {
@@ -225,10 +230,10 @@ export function messageRevision(message: ServerWebSocketMessage): number | null 
   return null;
 }
 
-export function parseInviteRoundId(value: string): string | null {
+export function parseRoundInvite(value: string): ParsedRoundInvite | null {
   const direct = UuidSchema.safeParse(value.trim());
   if (direct.success) {
-    return direct.data;
+    return { inviteCode: null, roundId: direct.data };
   }
 
   try {
@@ -236,10 +241,20 @@ export function parseInviteRoundId(value: string): string | null {
     const queryId = url.searchParams.get('roundId');
     const pathId = url.pathname.split('/').filter(Boolean).at(-1);
     const parsed = UuidSchema.safeParse(queryId ?? pathId);
-    return parsed.success ? parsed.data : null;
+    if (!parsed.success) {
+      return null;
+    }
+    return {
+      inviteCode: url.searchParams.get('inviteCode') ?? url.searchParams.get('code'),
+      roundId: parsed.data,
+    };
   } catch {
     return null;
   }
+}
+
+export function parseInviteRoundId(value: string): string | null {
+  return parseRoundInvite(value)?.roundId ?? null;
 }
 
 export const CLIENT_GAME_RULES = {
