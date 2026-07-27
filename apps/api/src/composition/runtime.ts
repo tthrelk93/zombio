@@ -1,5 +1,12 @@
-import { createRequire } from 'node:module';
-
+import {
+  createDatabase,
+  createPostgresAdminSimulationRepository,
+  createPostgresGameRuntimeRepository,
+  IdentityRoundsRepository,
+  migrate,
+  PostgresNotificationRepository,
+  ProximitySafetyRepository,
+} from '@zombio/database';
 import { DeterministicGameEngine } from '@zombio/game-engine';
 import {
   LocationIngestionService,
@@ -12,135 +19,33 @@ import { ExpoDevelopmentNotificationProvider } from '@zombio/notifications';
 import pg from 'pg';
 import { createClient } from 'redis';
 
-import {
-  GameDeadlineRecovery,
-  GameTimerWorker,
-  RedisGameTimerStore,
-  type GameTimerRepository,
-} from '../jobs';
-import { AccountService, type AccountStore } from '../modules/accounts';
+import { GameDeadlineRecovery, GameTimerWorker, RedisGameTimerStore } from '../jobs';
+import { AccountService } from '../modules/accounts';
 import {
   AdultEligibilityProofService,
   type AdultEligibilityVerifier,
 } from '../modules/accounts/eligibility';
-import { AdministratorAccess, AdminService, type AdminStore } from '../modules/admin';
+import { AdministratorAccess, AdminService } from '../modules/admin';
 import {
   AccessTokenSigner,
   Argon2idPasswordHasher,
   AuthService,
   RefreshTokenCodec,
-  type AuthStore,
   type Clock,
   type SessionPrincipal,
 } from '../modules/auth';
-import {
-  GameRealtimeHub,
-  GameRuntimeService,
-  type GameRuntimeMutation,
-  type GameRuntimeStore,
-} from '../modules/game';
+import { GameRealtimeHub, GameRuntimeService } from '../modules/game';
 import {
   AuthenticatedLocationIngestionService,
   ProximityApplicationService,
-  type ProximityEvidencePort,
 } from '../modules/location';
-import {
-  AesGcmPushTokenProtector,
-  NotificationWorker,
-  type NotificationWorkerRepository,
-} from '../modules/notifications';
-import {
-  RoundService,
-  type RoundListView,
-  type RoundStore,
-  type RoundSummaryView,
-} from '../modules/rounds';
-import { IncidentReportService, type ProximitySafetyRepositoryPort } from '../modules/safety';
-import { SimulationService, type SimulationStore } from '../modules/simulation';
+import { AesGcmPushTokenProtector, NotificationWorker } from '../modules/notifications';
+import { RoundService } from '../modules/rounds';
+import { IncidentReportService } from '../modules/safety';
+import { SimulationService } from '../modules/simulation';
 import type { ApiCompositionConfig } from './config';
 
 const { Pool } = pg;
-const requireFromDatabase = createRequire(
-  new URL('../../../../packages/database/package.json', import.meta.url),
-);
-
-interface KyselyRuntimeModule {
-  readonly Kysely: new (options: { readonly dialect: unknown }) => unknown;
-  readonly PostgresDialect: new (options: { readonly pool: pg.Pool }) => unknown;
-}
-
-interface IdentityRepository extends AccountStore, AuthStore, Omit<RoundStore, 'listRounds'> {
-  listRounds(input: Parameters<RoundStore['listRounds']>[0]): Promise<{
-    readonly page: RoundListView['page'];
-    readonly rounds: readonly RoundSummaryView[];
-  }>;
-}
-
-interface GameRepository extends GameRuntimeStore, GameTimerRepository {
-  forfeitParticipant(input: {
-    readonly commandId: string;
-    readonly idempotencyKey: string;
-    readonly now: Date;
-    readonly playerId: string;
-    readonly reason: 'connectivity' | 'player_request' | 'safety';
-    readonly roundId: string;
-  }): Promise<GameRuntimeMutation>;
-}
-
-type AdminRepository = AdminStore & SimulationStore;
-type SafetyRepository = ProximityEvidencePort & ProximitySafetyRepositoryPort;
-
-interface DatabaseRepositoryModules {
-  readonly admin: {
-    createPostgresAdminSimulationRepository(
-      pool: pg.Pool,
-      runtime: GameRepository,
-      environment: 'development' | 'production',
-    ): AdminRepository;
-  };
-  readonly game: {
-    createPostgresGameRuntimeRepository(
-      pool: pg.Pool,
-      engine: DeterministicGameEngine,
-    ): GameRepository;
-  };
-  readonly identity: {
-    IdentityRoundsRepository: new (database: unknown) => IdentityRepository;
-  };
-  readonly migrate: { migrate(databaseUrl: string): Promise<unknown> };
-  readonly notifications: {
-    PostgresNotificationRepository: new (database: unknown) => NotificationWorkerRepository;
-  };
-  readonly safety: {
-    ProximitySafetyRepository: new (database: unknown) => SafetyRepository;
-  };
-}
-
-function createDatabase(pool: pg.Pool): unknown {
-  const { Kysely, PostgresDialect } = requireFromDatabase('kysely') as KyselyRuntimeModule;
-  return new Kysely({ dialect: new PostgresDialect({ pool }) });
-}
-
-async function loadDatabaseRepositoryModules(): Promise<DatabaseRepositoryModules> {
-  const moduleUrl = (name: string) =>
-    new URL(`../../../../packages/database/src/${name}.ts`, import.meta.url).href;
-  const [admin, game, identity, migrateModule, notifications, safety] = await Promise.all([
-    import(moduleUrl('repositories/admin-simulation')),
-    import(moduleUrl('repositories/game-runtime')),
-    import(moduleUrl('repositories/identity-rounds')),
-    import(moduleUrl('migrate')),
-    import(moduleUrl('repositories/notifications')),
-    import(moduleUrl('repositories/proximity-safety')),
-  ]);
-  return {
-    admin: admin as DatabaseRepositoryModules['admin'],
-    game: game as DatabaseRepositoryModules['game'],
-    identity: identity as DatabaseRepositoryModules['identity'],
-    migrate: migrateModule as DatabaseRepositoryModules['migrate'],
-    notifications: notifications as DatabaseRepositoryModules['notifications'],
-    safety: safety as DatabaseRepositoryModules['safety'],
-  };
-}
 
 export interface NearbyTarget {
   readonly expiresAt: string;
@@ -185,8 +90,7 @@ export async function createApiComposition(
   config: ApiCompositionConfig,
   options: CreateApiCompositionOptions = {},
 ): Promise<ApiComposition> {
-  const repositories = await loadDatabaseRepositoryModules();
-  if (options.runMigrations !== false) await repositories.migrate.migrate(config.databaseUrl);
+  if (options.runMigrations !== false) await migrate(config.databaseUrl);
 
   const clock = options.clock ?? { now: () => new Date() };
   const pool = new Pool({ connectionString: config.databaseUrl, max: 12 });
@@ -194,20 +98,15 @@ export async function createApiComposition(
   const redis = createClient({ url: config.redisUrl });
   await redis.connect();
 
-  const identity = new repositories.identity.IdentityRoundsRepository(database);
-  const gameRepository = repositories.game.createPostgresGameRuntimeRepository(
-    pool,
-    new DeterministicGameEngine(),
-  );
-  const adminRepository = repositories.admin.createPostgresAdminSimulationRepository(
+  const identity = new IdentityRoundsRepository(database);
+  const gameRepository = createPostgresGameRuntimeRepository(pool, new DeterministicGameEngine());
+  const adminRepository = createPostgresAdminSimulationRepository(
     pool,
     gameRepository,
     config.environment,
   );
-  const safetyRepository = new repositories.safety.ProximitySafetyRepository(database);
-  const notificationRepository = new repositories.notifications.PostgresNotificationRepository(
-    database,
-  );
+  const safetyRepository = new ProximitySafetyRepository(database);
+  const notificationRepository = new PostgresNotificationRepository(database);
   const passwords = new Argon2idPasswordHasher();
   const pushTokens = new AesGcmPushTokenProtector(config.pushTokenKey);
   const eligibility: AdultEligibilityVerifier = new AdultEligibilityProofService(
