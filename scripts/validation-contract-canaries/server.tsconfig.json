@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": "../..",
+    "noEmit": true,
+    "paths": {
+      "@zombio/contracts": ["packages/contracts/src/index.ts"]
+    },
+    "types": ["node"]
+  },
+  "include": ["server.ts"]
+}
