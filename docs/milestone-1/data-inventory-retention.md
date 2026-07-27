@@ -13,10 +13,10 @@ Raw coordinate values expire no later than five minutes after receipt. The
 current shared constant is two minutes, which is inside that ceiling. Shorter
 retention wins.
 
-Redacted security-audit events expire 30 days after `occurredAt`. The current
-shared `RETENTION.securityAuditMs` value is 400 days. That is an open
-implementation gap and blocks broader distribution. This node cannot change
-the shared contract or migration.
+Redacted security-audit events expire 30 days after `occurredAt`. The shared
+`RETENTION.securityAuditMs` value now matches that policy. Provider deletion
+and expiry evidence remain open until the integrated runtime is exercised; the
+matching contract value does not prove enforcement.
 
 ## Inventory
 
