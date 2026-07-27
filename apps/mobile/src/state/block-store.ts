@@ -1,11 +1,15 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { UuidSchema } from '@zombio/contracts';
+
+import type { KeyValueStoragePort } from '../platform/ports';
+import { getMobilePlatformPorts } from '../platform/runtime';
 
 const BLOCKED_PLAYERS_KEY = 'zombio.blocked-players.v1';
 
 export class BlockStore {
+  constructor(private readonly storage: KeyValueStoragePort = getMobilePlatformPorts().storage) {}
+
   async list(): Promise<readonly string[]> {
-    const encoded = await AsyncStorage.getItem(BLOCKED_PLAYERS_KEY);
+    const encoded = await this.storage.getItem(BLOCKED_PLAYERS_KEY);
     if (!encoded) {
       return [];
     }
@@ -27,6 +31,6 @@ export class BlockStore {
     const parsed = UuidSchema.parse(playerId);
     const blocked = new Set(await this.list());
     blocked.add(parsed);
-    await AsyncStorage.setItem(BLOCKED_PLAYERS_KEY, JSON.stringify([...blocked]));
+    await this.storage.setItem(BLOCKED_PLAYERS_KEY, JSON.stringify([...blocked]));
   }
 }

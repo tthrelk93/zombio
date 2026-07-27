@@ -4,6 +4,8 @@ import { type ApiClient, type RoundState } from '../api';
 import { type SessionStore } from '../auth/session-store';
 import { resolveWebSocketUrl } from '../config';
 import { createRequestId } from '../ids';
+import type { SocketLike, WebSocketTransportPort } from '../platform/ports';
+import { getMobilePlatformPorts } from '../platform/runtime';
 import {
   applyServerMessage,
   EMPTY_LIVE_ROUND,
@@ -13,16 +15,6 @@ import {
 } from '../state/game-state';
 
 type ConnectionState = 'connected' | 'connecting' | 'offline' | 'recovering';
-
-interface ReactNativeWebSocketOptions {
-  readonly headers?: Readonly<Record<string, string>>;
-}
-
-type ReactNativeWebSocketConstructor = new (
-  url: string,
-  protocols?: string | readonly string[],
-  options?: ReactNativeWebSocketOptions,
-) => WebSocket;
 
 export interface RoundSocketCallbacks {
   readonly onConnectionState: (state: ConnectionState) => void;
@@ -38,7 +30,7 @@ export class RoundSocket {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private roundId: string | null = null;
   private seenEventIds = new Set<string>();
-  private socket: WebSocket | null = null;
+  private socket: SocketLike | null = null;
   private stopped = true;
 
   constructor(
@@ -46,6 +38,7 @@ export class RoundSocket {
     private readonly sessions: SessionStore,
     private readonly callbacks: RoundSocketCallbacks,
     private readonly baseUrl?: string,
+    private readonly transport: WebSocketTransportPort = getMobilePlatformPorts().socketTransport,
   ) {}
 
   start(roundId: string, initialState: RoundState): void {
@@ -103,13 +96,11 @@ export class RoundSocket {
         return;
       }
       const resumeToken = await this.sessions.readResumeToken(roundId);
-      const SocketConstructor = WebSocket as unknown as ReactNativeWebSocketConstructor;
-      const headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` };
-      if (resumeToken) {
-        headers['X-Zombio-Resume-Token'] = resumeToken;
-      }
-      const socket = new SocketConstructor(resolveWebSocketUrl(this.baseUrl), ['zombio.v1'], {
-        headers,
+      const socket = this.transport.open({
+        accessToken,
+        protocols: ['zombio.v1'],
+        resumeToken,
+        url: resolveWebSocketUrl(this.baseUrl),
       });
       this.socket = socket;
 
@@ -192,7 +183,7 @@ export class RoundSocket {
   }
 
   private sendSubscription(): void {
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || !this.roundId) {
+    if (!this.socket || this.socket.readyState !== this.transport.openReadyState || !this.roundId) {
       return;
     }
     const message = ClientSubscribeRoundMessageSchema.parse({

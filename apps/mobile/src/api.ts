@@ -1,7 +1,10 @@
 import {
   AbuseReportReceiptSchema,
   AccountSchema,
+  AdultEligibilityReceiptSchema,
   ApiErrorSchema,
+  ConsentWithdrawalReceiptSchema,
+  CreateSafetyBlockRequestSchema,
   CreateAccountRequestSchema,
   CreateSessionRequestSchema,
   DeleteAccountReceiptSchema,
@@ -9,6 +12,7 @@ import {
   DeviceRegistrationRequestSchema,
   DeviceRegistrationSchema,
   InfectionAttemptSchema,
+  ForfeitRoundRequestSchema,
   JoinRoundRequestSchema,
   LocationSampleRequestSchema,
   LocationSampleReceiptSchema,
@@ -17,10 +21,14 @@ import {
   RefreshSessionRequestSchema,
   ReportPlayerRequestSchema,
   ReverseInfectionRequestSchema,
+  RoundForfeitReceiptSchema,
   RoundListSchema,
   RoundStateSchema,
+  SafetyBlockReceiptSchema,
+  SetAdultEligibilityRequestSchema,
   StartInfectionRequestSchema,
   TokenSetSchema,
+  WithdrawConsentRequestSchema,
 } from '@zombio/contracts';
 
 import { type SessionStore, type TokenSet } from './auth/session-store';
@@ -181,6 +189,24 @@ export class ApiClient {
     return this.request('/api/v1/me', AccountSchema);
   }
 
+  setAdultEligibility(
+    input: unknown,
+  ): Promise<ReturnType<(typeof AdultEligibilityReceiptSchema)['parse']>> {
+    return this.request('/api/v1/me/adult-eligibility', AdultEligibilityReceiptSchema, {
+      body: SetAdultEligibilityRequestSchema.parse(input),
+      method: 'PUT',
+    });
+  }
+
+  withdrawConsent(
+    input: unknown,
+  ): Promise<ReturnType<(typeof ConsentWithdrawalReceiptSchema)['parse']>> {
+    return this.request('/api/v1/me/consent-withdrawals', ConsentWithdrawalReceiptSchema, {
+      body: WithdrawConsentRequestSchema.parse(input),
+      method: 'POST',
+    });
+  }
+
   listRounds(): Promise<RoundList> {
     return this.request('/api/v1/rounds?limit=100', RoundListSchema);
   }
@@ -189,12 +215,35 @@ export class ApiClient {
     return this.request(`/api/v1/rounds/${encodeURIComponent(roundId)}`, RoundStateSchema);
   }
 
-  joinRound(roundId: string, input: unknown): Promise<Participant> {
+  joinRound(
+    roundId: string,
+    input: unknown,
+    inviteCode: string | null = null,
+  ): Promise<Participant> {
+    const body = JoinRoundRequestSchema.parse(input);
+    const normalizedInviteCode = inviteCode?.trim() || null;
+    if (normalizedInviteCode && normalizedInviteCode.length > 512) {
+      throw new PlayerClientError('That invite is invalid.', { code: 'VALIDATION_FAILED' });
+    }
     return this.request(
       `/api/v1/rounds/${encodeURIComponent(roundId)}/participants`,
       ParticipantSchema,
       {
-        body: JoinRoundRequestSchema.parse(input),
+        body: normalizedInviteCode ? { ...body, inviteCode: normalizedInviteCode } : body,
+        method: 'POST',
+      },
+    );
+  }
+
+  forfeitRound(
+    roundId: string,
+    input: unknown,
+  ): Promise<ReturnType<(typeof RoundForfeitReceiptSchema)['parse']>> {
+    return this.request(
+      `/api/v1/rounds/${encodeURIComponent(roundId)}/forfeits`,
+      RoundForfeitReceiptSchema,
+      {
+        body: ForfeitRoundRequestSchema.parse(input),
         method: 'POST',
       },
     );
@@ -258,6 +307,15 @@ export class ApiClient {
   reportPlayer(input: unknown): Promise<ReturnType<(typeof AbuseReportReceiptSchema)['parse']>> {
     return this.request('/api/v1/abuse-reports', AbuseReportReceiptSchema, {
       body: ReportPlayerRequestSchema.parse(input),
+      method: 'POST',
+    });
+  }
+
+  createSafetyBlock(
+    input: unknown,
+  ): Promise<ReturnType<(typeof SafetyBlockReceiptSchema)['parse']>> {
+    return this.request('/api/v1/safety/blocks', SafetyBlockReceiptSchema, {
+      body: CreateSafetyBlockRequestSchema.parse(input),
       method: 'POST',
     });
   }
