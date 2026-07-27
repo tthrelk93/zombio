@@ -1,13 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const generatedTestDirectory = fileURLToPath(new URL('../../apps/admin/test/e2e', import.meta.url));
 
 export async function runSealedPlaywright() {
-  await mkdir(generatedTestDirectory, { recursive: true });
+  const playwrightOutputDirectory = await mkdtemp(join(tmpdir(), 'zombio-playwright-'));
   try {
+    await mkdir(generatedTestDirectory, { recursive: true });
     await writeFile(
       `${generatedTestDirectory}/vertical-slice.spec.ts`,
       await readFile(new URL('../../tests/e2e/vertical-slice.spec.ts', import.meta.url), 'utf8'),
@@ -15,7 +18,15 @@ export async function runSealedPlaywright() {
     );
     const result = spawnSync(
       'pnpm',
-      ['exec', 'playwright', 'test', '--config', 'apps/admin/playwright.config.ts'],
+      [
+        'exec',
+        'playwright',
+        'test',
+        '--config',
+        'apps/admin/playwright.config.ts',
+        '--output',
+        playwrightOutputDirectory,
+      ],
       {
         cwd: repoRoot,
         env: {
@@ -30,6 +41,9 @@ export async function runSealedPlaywright() {
     if (result.error !== undefined) throw result.error;
     return result.status ?? 1;
   } finally {
-    await rm(generatedTestDirectory, { recursive: true, force: true });
+    await Promise.all([
+      rm(generatedTestDirectory, { recursive: true, force: true }),
+      rm(playwrightOutputDirectory, { recursive: true, force: true }),
+    ]);
   }
 }
