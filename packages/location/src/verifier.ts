@@ -56,36 +56,19 @@ function alignSamples(
   attackerSamples: readonly RawLocationSample[],
   targetSamples: readonly RawLocationSample[],
 ): readonly SamplePair[] | null {
-  const pairs: SamplePair[] = [];
-  const usedTargets = new Set<number>();
-
-  for (const attacker of attackerSamples) {
-    let chosenIndex = -1;
-    let chosenSkew = Number.POSITIVE_INFINITY;
-    for (const [index, target] of targetSamples.entries()) {
-      if (usedTargets.has(index)) {
-        continue;
-      }
-      const skew = Math.abs(attacker.capturedAt.getTime() - target.capturedAt.getTime());
-      if (skew < chosenSkew) {
-        chosenIndex = index;
-        chosenSkew = skew;
-      }
-    }
-    if (chosenIndex < 0 || chosenSkew > LOCATION_POLICY.maximumPairSkewMs) {
+  const pairs = attackerSamples.map((attacker, index): SamplePair | null => {
+    const target = targetSamples[index];
+    if (
+      target === undefined ||
+      Math.abs(attacker.capturedAt.getTime() - target.capturedAt.getTime()) >
+        LOCATION_POLICY.maximumPairSkewMs
+    ) {
       return null;
     }
-    const target = targetSamples[chosenIndex];
-    if (target === undefined) {
-      return null;
-    }
-    usedTargets.add(chosenIndex);
-    pairs.push({ attacker, target });
-  }
+    return { attacker, target };
+  });
 
-  return pairs.sort(
-    (first, second) => first.attacker.capturedAt.getTime() - second.attacker.capturedAt.getTime(),
-  );
+  return pairs.some((pair) => pair === null) ? null : (pairs as SamplePair[]);
 }
 
 function sourceFor(samples: readonly RawLocationSample[]): LocationSource {
@@ -142,7 +125,7 @@ export class TimeAlignedProximityVerifier implements ProximityVerifier {
     }
     if (
       allSamples.some((sample) => {
-        const age = evaluatedAt.getTime() - sample.receivedAt.getTime();
+        const age = evaluatedAt.getTime() - sample.capturedAt.getTime();
         return age < 0 || age > LOCATION_POLICY.maximumBatchAgeMs;
       })
     ) {

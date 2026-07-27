@@ -106,10 +106,45 @@ describe('time-aligned proximity verification', () => {
     expect(result.reason).toBe('insufficient_accuracy');
     expect(JSON.stringify(result)).not.toMatch(/latitude|longitude|distance/i);
   });
+
+  it('aligns the three samples chronologically instead of crossing pairs', () => {
+    const verifier = new TimeAlignedProximityVerifier();
+    const attacker = [0, 4, 8].map((seconds, sequence) =>
+      sample({ playerId: 'attacker', sequence, seconds }),
+    );
+    const target = [-3, 1, 5].map((seconds, sequence) =>
+      sample({ playerId: 'target', sequence, seconds, longitudeDegrees: 0.00005 }),
+    );
+
+    expect(verifier.verify(attacker, target, new Date(BASE_TIME.getTime() + 10_000))).toMatchObject({
+      verifiedWithinThreshold: true,
+      reason: 'within_threshold',
+    });
+  });
+
+  it('measures the 15-second freshness window from capture time', () => {
+    const verifier = new TimeAlignedProximityVerifier();
+    const withMaximumClockSkew = (playerId: string) =>
+      [0, 5, 10].map((seconds, sequence) => {
+        const value = sample({ playerId, sequence, seconds });
+        return {
+          ...value,
+          receivedAt: new Date(value.capturedAt.getTime() + LOCATION_POLICY.maximumClockSkewMs),
+        };
+      });
+
+    expect(
+      verifier.verify(
+        withMaximumClockSkew('attacker'),
+        withMaximumClockSkew('target'),
+        new Date(BASE_TIME.getTime() + 20_000),
+      ).reason,
+    ).toBe('stale_sample');
+  });
 });
 
 describe('location ingestion', () => {
-  it('uses the five-minute transient TTL and treats an exact sequence replay idempotently', async () => {
+  it('uses the contract transient TTL and treats an exact sequence replay idempotently', async () => {
     const store = new TestLocationStore();
     const clock = { now: () => BASE_TIME };
     const ingestion = new LocationIngestionService(store, clock);
