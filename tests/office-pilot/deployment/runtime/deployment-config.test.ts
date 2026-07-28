@@ -9,15 +9,21 @@ describe('Render production declaration', () => {
       await readFile(new URL('../../../../render.yaml', import.meta.url), 'utf8'),
     ) as {
       databases: Array<Record<string, unknown>>;
+      envVarGroups: Array<Record<string, unknown>>;
       services: Array<Record<string, unknown>>;
     };
-    const api = manifest.services.find(({ name }) => name === 'zombio-pilot-api');
+    const api = manifest.services.find(({ name }) => name === 'zombio-office-pilot-r2-api');
     const redis = manifest.services.filter(({ name }) => String(name).endsWith('-redis'));
     const staticSites = manifest.services.filter(({ runtime }) => runtime === 'static');
     const crons = manifest.services.filter(({ type }) => type === 'cron');
 
     expect(manifest.databases).toEqual([
-      expect.objectContaining({ region: 'oregon', plan: 'pro-4gb', ipAllowList: [] }),
+      expect.objectContaining({
+        name: 'zombio-office-pilot-r2-postgres',
+        region: 'oregon',
+        plan: 'pro-4gb',
+        ipAllowList: [],
+      }),
     ]);
     expect(api).toEqual(
       expect.objectContaining({
@@ -32,14 +38,20 @@ describe('Render production declaration', () => {
     );
     expect(redis.every((service) => !Object.hasOwn(service, 'disk'))).toBe(true);
     expect(staticSites.map(({ name }) => name).sort()).toEqual([
-      'zombio-pilot-admin',
-      'zombio-pilot-public',
+      'zombio-office-pilot-r2-admin',
+      'zombio-office-pilot-r2-public',
     ]);
     expect(crons.map(({ name }) => name).sort()).toEqual([
-      'zombio-pilot-deletion-cron',
-      'zombio-pilot-retention-cron',
+      'zombio-office-pilot-r2-deletion-cron',
+      'zombio-office-pilot-r2-retention-cron',
     ]);
     expect(manifest.services.every(({ autoDeploy }) => autoDeploy === false)).toBe(true);
+    expect(
+      [...manifest.databases, ...manifest.envVarGroups, ...manifest.services].every(({ name }) =>
+        String(name).startsWith('zombio-office-pilot-r2-'),
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(manifest)).not.toContain('zombio-pilot-');
   });
 
   it('disables Redis persistence and API-start migration privilege', async () => {
@@ -70,7 +82,19 @@ describe('Render production declaration', () => {
       'GRANT EXECUTE ON FUNCTION process_pending_account_deletions(integer) TO zombio_deletion_worker',
     );
     expect(JSON.parse(contract)).toMatchObject({
+      provider: 'render',
       region: 'oregon',
+      resourcePrefix: 'zombio-office-pilot-r2',
+      resourceNames: {
+        admin: 'zombio-office-pilot-r2-admin',
+        api: 'zombio-office-pilot-r2-api',
+        database: 'zombio-office-pilot-r2-postgres',
+        deletionCron: 'zombio-office-pilot-r2-deletion-cron',
+        locationRedis: 'zombio-office-pilot-r2-location-redis',
+        public: 'zombio-office-pilot-r2-public',
+        retentionCron: 'zombio-office-pilot-r2-retention-cron',
+        runtimeRedis: 'zombio-office-pilot-r2-runtime-redis',
+      },
       automaticDeployment: false,
       apiRunsMigrations: false,
       database: { paid: true, pointInTimeRecovery: true },

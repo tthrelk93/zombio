@@ -1,5 +1,5 @@
 databases:
-  - name: zombio-pilot-postgres
+  - name: zombio-office-pilot-r2-postgres
     databaseName: zombio
     user: zombio_owner
     region: oregon
@@ -8,30 +8,30 @@ databases:
     ipAllowList: []
 
 envVarGroups:
-  - name: zombio-pilot-api-database
+  - name: zombio-office-pilot-r2-api-database
     envVars:
       - key: ZOMBIO_API_DATABASE_PASSWORD
         generateValue: true
-  - name: zombio-pilot-deletion-database
+  - name: zombio-office-pilot-r2-deletion-database
     envVars:
       - key: ZOMBIO_DELETION_DATABASE_PASSWORD
         generateValue: true
-  - name: zombio-pilot-retention-database
+  - name: zombio-office-pilot-r2-retention-database
     envVars:
       - key: ZOMBIO_RETENTION_DATABASE_PASSWORD
         generateValue: true
-  - name: zombio-pilot-location-redis
+  - name: zombio-office-pilot-r2-location-redis
     envVars:
       - key: ZOMBIO_LOCATION_REDIS_PASSWORD
         generateValue: true
-  - name: zombio-pilot-runtime-redis
+  - name: zombio-office-pilot-r2-runtime-redis
     envVars:
       - key: ZOMBIO_RUNTIME_REDIS_PASSWORD
         generateValue: true
 
 services:
   - type: pserv
-    name: zombio-pilot-location-redis
+    name: zombio-office-pilot-r2-location-redis
     runtime: docker
     dockerfilePath: ./infra/redis/Dockerfile
     dockerContext: .
@@ -39,12 +39,12 @@ services:
     plan: starter
     autoDeploy: false
     envVars:
-      - fromGroup: zombio-pilot-location-redis
+      - fromGroup: zombio-office-pilot-r2-location-redis
       - key: ZOMBIO_REDIS_ROLE
         value: location
 
   - type: pserv
-    name: zombio-pilot-runtime-redis
+    name: zombio-office-pilot-r2-runtime-redis
     runtime: docker
     dockerfilePath: ./infra/redis/Dockerfile
     dockerContext: .
@@ -52,12 +52,12 @@ services:
     plan: starter
     autoDeploy: false
     envVars:
-      - fromGroup: zombio-pilot-runtime-redis
+      - fromGroup: zombio-office-pilot-r2-runtime-redis
       - key: ZOMBIO_REDIS_ROLE
         value: runtime
 
   - type: web
-    name: zombio-pilot-api
+    name: zombio-office-pilot-r2-api
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
@@ -68,35 +68,35 @@ services:
     preDeployCommand: node scripts/pilot-ops/predeploy.mjs
     dockerCommand: sh infra/render/start-api.sh
     envVars:
-      - fromGroup: zombio-pilot-api-database
-      - fromGroup: zombio-pilot-deletion-database
-      - fromGroup: zombio-pilot-retention-database
-      - fromGroup: zombio-pilot-location-redis
-      - fromGroup: zombio-pilot-runtime-redis
+      - fromGroup: zombio-office-pilot-r2-api-database
+      - fromGroup: zombio-office-pilot-r2-deletion-database
+      - fromGroup: zombio-office-pilot-r2-retention-database
+      - fromGroup: zombio-office-pilot-r2-location-redis
+      - fromGroup: zombio-office-pilot-r2-runtime-redis
       - key: ZOMBIO_DATABASE_HOST
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: host
       - key: ZOMBIO_DATABASE_PORT
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: port
       - key: ZOMBIO_DATABASE_NAME
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: database
       - key: ZOMBIO_MIGRATION_DATABASE_URL
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: connectionString
       - key: ZOMBIO_LOCATION_REDIS_HOST
         fromService:
-          name: zombio-pilot-location-redis
+          name: zombio-office-pilot-r2-location-redis
           type: pserv
           property: host
       - key: ZOMBIO_RUNTIME_REDIS_HOST
         fromService:
-          name: zombio-pilot-runtime-redis
+          name: zombio-office-pilot-r2-runtime-redis
           type: pserv
           property: host
       - key: ZOMBIO_CORS_ALLOWED_ORIGINS
@@ -117,7 +117,7 @@ services:
         sync: false
 
   - type: cron
-    name: zombio-pilot-deletion-cron
+    name: zombio-office-pilot-r2-deletion-cron
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
@@ -127,22 +127,22 @@ services:
     autoDeploy: false
     dockerCommand: node scripts/pilot-ops/run-maintenance.mjs deletions
     envVars:
-      - fromGroup: zombio-pilot-deletion-database
+      - fromGroup: zombio-office-pilot-r2-deletion-database
       - key: ZOMBIO_DATABASE_HOST
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: host
       - key: ZOMBIO_DATABASE_PORT
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: port
       - key: ZOMBIO_DATABASE_NAME
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: database
 
   - type: cron
-    name: zombio-pilot-retention-cron
+    name: zombio-office-pilot-r2-retention-cron
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
@@ -152,22 +152,22 @@ services:
     autoDeploy: false
     dockerCommand: node scripts/pilot-ops/run-maintenance.mjs security-audits
     envVars:
-      - fromGroup: zombio-pilot-retention-database
+      - fromGroup: zombio-office-pilot-r2-retention-database
       - key: ZOMBIO_DATABASE_HOST
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: host
       - key: ZOMBIO_DATABASE_PORT
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: port
       - key: ZOMBIO_DATABASE_NAME
         fromDatabase:
-          name: zombio-pilot-postgres
+          name: zombio-office-pilot-r2-postgres
           property: database
 
   - type: web
-    name: zombio-pilot-admin
+    name: zombio-office-pilot-r2-admin
     runtime: static
     buildCommand: pnpm install --frozen-lockfile --prefer-offline && pnpm --filter @zombio/admin build
     staticPublishPath: ./apps/admin/dist
@@ -177,7 +177,7 @@ services:
         sync: false
 
   - type: web
-    name: zombio-pilot-public
+    name: zombio-office-pilot-r2-public
     runtime: static
     buildCommand: pnpm install --frozen-lockfile --prefer-offline && pnpm --filter @zombio/public build
     staticPublishPath: ./apps/public/dist
