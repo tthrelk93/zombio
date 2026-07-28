@@ -16,8 +16,9 @@ retention wins.
 Redacted security-audit events expire 30 days after `occurredAt`. The shared
 `RETENTION.securityAuditMs` value and `purge_expired_security_audits` function
 match that policy, and the real-service contract test exercises the function.
-Recurring production invocation remains open; a matching constant and callable
-function do not prove scheduled enforcement.
+The API maintenance scheduler invokes the `security-audits` command every 24
+hours. The command calls `purge_expired_security_audits`, whose database
+predicate hard-deletes records older than exactly 30 days.
 
 ## Inventory
 
@@ -84,12 +85,17 @@ operation, outcome, component, schema version, and retryable flag are emitted.
 ## Deletion and holds
 
 The deletion worker uses the internal account ID to enumerate auth, device,
-game, report, audit, and processor records. It records counts and outcomes,
-not deleted values. A legal, fraud, security, or abuse hold needs a case ID,
-owner, reason, record classes, access list, and review date. Holds never retain
-raw coordinates and cannot be created for product analytics.
+game, report, audit, and processor records. It records aggregate counts and
+outcomes, not deleted values. It removes credentials, sessions, devices,
+eligibility decisions, unused verification tokens, and idempotency records,
+then de-identifies the account and player. A legal, fraud, security, or abuse
+hold needs a case ID, owner, reason, record classes, access list, review date,
+and expiry. Holds never retain raw coordinates and cannot be created for
+product analytics.
 
 Backups must exclude Redis coordinates. Durable backups inherit the source
 record's deletion schedule through expiry or deletion-on-restore procedures.
-Restore tests must prove that an already completed deletion is not silently
-reintroduced.
+Restore replay reapplies every completed deletion before traffic is enabled
+and then reruns every retention command, including the exact 30-day security
+audit purge. Tests must prove that an already completed deletion is not
+silently reintroduced.

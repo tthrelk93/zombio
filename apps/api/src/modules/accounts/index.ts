@@ -11,13 +11,17 @@ export {
 export {
   AccountService,
   AesGcmPushTokenProtector,
+  createAccountService,
   type AccountStore,
+  type AccountServiceOptions,
   type AccountView,
   type AdultEligibilityVerifier,
   type ConsentSubmission,
   type CreateAccountInput,
   type CurrentConsentPolicy,
+  type CreateAccountStoreResult,
   type DeviceRegistrationInput,
   type EligibilityDecision,
+  type LegalAcceptanceSubmission,
   type PushTokenProtector,
 } from './service';

@@ -1,18 +1,18 @@
-import { z } from 'zod';
-
 import {
   AccountSchema,
-  AdultEligibilityReceiptSchema,
   ApiErrorSchema,
   ConsentWithdrawalReceiptSchema,
-  CreateAccountRequestSchema,
   DeleteAccountReceiptSchema,
   DeleteAccountRequestSchema,
   DevicePathParamsSchema,
   DeviceRegistrationRequestSchema,
   DeviceRegistrationSchema,
+  LocationConsentReceiptSchema,
+  OfficePilotCreateAccountRequestSchema,
+  PreRegistrationEligibilityProofRequestSchema,
+  PreRegistrationEligibilityProofResponseSchema,
   REST_ROUTES,
-  SetAdultEligibilityRequestSchema,
+  SetLocationConsentRequestSchema,
   UpdateAccountRequestSchema,
   WithdrawConsentRequestSchema,
 } from '@zombio/contracts';
@@ -23,23 +23,19 @@ import type { AuthService } from '../auth/service';
 import { bearerToken, sendApiModuleError } from '../auth/http';
 import type { AccountService } from './service';
 
-const AdultEligibilityProofRequestSchema = SetAdultEligibilityRequestSchema.extend({
-  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-});
-
 export async function registerAccountRoutes(
   server: FastifyInstance,
   dependencies: { readonly accounts: AccountService; readonly auth: AuthService },
 ): Promise<void> {
   const app = server.withTypeProvider<ZodTypeProvider>();
 
-  app.put(
-    REST_ROUTES.setAdultEligibility.path,
+  app.post(
+    REST_ROUTES.createPreRegistrationEligibilityProof.path,
     {
       schema: {
-        body: AdultEligibilityProofRequestSchema,
+        body: PreRegistrationEligibilityProofRequestSchema,
         response: {
-          200: AdultEligibilityReceiptSchema,
+          200: PreRegistrationEligibilityProofResponseSchema,
           400: ApiErrorSchema,
           403: ApiErrorSchema,
         },
@@ -48,7 +44,10 @@ export async function registerAccountRoutes(
     async (request, reply) => {
       try {
         const proof = await dependencies.accounts.issueEligibilityProof(request.body);
-        return proof.receipt;
+        return {
+          adultEligibilityToken: proof.token,
+          expiresAt: proof.expiresAt.toISOString(),
+        };
       } catch (error) {
         return sendApiModuleError(error, reply, request.id);
       }
@@ -59,7 +58,7 @@ export async function registerAccountRoutes(
     REST_ROUTES.createAccount.path,
     {
       schema: {
-        body: CreateAccountRequestSchema,
+        body: OfficePilotCreateAccountRequestSchema,
         response: {
           201: AccountSchema,
           400: ApiErrorSchema,
@@ -143,6 +142,35 @@ export async function registerAccountRoutes(
             idempotencyKey: request.body.idempotencyKey,
             ...(request.body.reason === undefined ? {} : { reason: request.body.reason }),
           },
+          request.id,
+        );
+      } catch (error) {
+        return sendApiModuleError(error, reply, request.id);
+      }
+    },
+  );
+
+  app.put(
+    REST_ROUTES.setLocationConsent.path,
+    {
+      schema: {
+        body: SetLocationConsentRequestSchema,
+        response: {
+          200: LocationConsentReceiptSchema,
+          400: ApiErrorSchema,
+          401: ApiErrorSchema,
+          403: ApiErrorSchema,
+          404: ApiErrorSchema,
+          409: ApiErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const principal = await dependencies.auth.authenticateAccessToken(bearerToken(request));
+        return await dependencies.accounts.setLocationConsent(
+          principal.accountId,
+          request.body,
           request.id,
         );
       } catch (error) {

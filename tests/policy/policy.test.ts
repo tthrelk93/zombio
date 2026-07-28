@@ -169,7 +169,8 @@ describe('retention policy', () => {
       /purge_expired_security_audits\(\)[\s\S]*occurred_at < clock_timestamp\(\) - interval '30 days'/,
     );
     expect(securityAuditLines).not.toMatch(/400 days?/i);
-    expect(inventory).toMatch(/Recurring production invocation remains open/i);
+    expect(inventory).toMatch(/maintenance scheduler invokes the `security-audits` command/i);
+    expect(inventory).toMatch(/every 24\s+hours/i);
     expect(index).toMatch(/Production scheduling of that purge remains open/i);
   });
 
