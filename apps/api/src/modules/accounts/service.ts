@@ -28,11 +28,18 @@ export interface ConsentSubmission {
   readonly termsVersion: string;
 }
 
+export interface LegalAcceptanceSubmission {
+  readonly acceptedAt: string;
+  readonly privacyVersion: string;
+  readonly termsVersion: string;
+}
+
 export interface CreateAccountInput {
   readonly adultEligibilityToken: string;
-  readonly consent: ConsentSubmission;
   readonly displayName: string;
   readonly email: string;
+  readonly legalAcceptance: LegalAcceptanceSubmission;
+  readonly locationConsent: { readonly acceptedAt: string } | null;
   readonly password: string;
 }
 
@@ -96,6 +103,19 @@ export type DeviceRegistrationStoreResult =
   | { readonly kind: 'owned-by-another-account' };
 
 export interface AccountStore {
+  createOfficePilotAccount?(input: {
+    readonly displayName: string;
+    readonly eligibility: {
+      readonly attestedAt: Date;
+      readonly policyVersion: string;
+    };
+    readonly email: string;
+    readonly legalAcceptance: LegalAcceptanceSubmission;
+    readonly locationConsent: { readonly acceptedAt: string } | null;
+    readonly now: Date;
+    readonly passwordHash: string;
+    readonly requestId: string;
+  }): Promise<CreateAccountStoreResult>;
   createAccount(input: {
     readonly consent: ConsentSubmission;
     readonly displayName: string;
@@ -127,6 +147,17 @@ export interface AccountStore {
     readonly now: Date;
     readonly requestId: string;
   }): Promise<{ readonly effectiveAt: Date; readonly requestedAt: Date } | null>;
+  setLocationConsent?(input: {
+    readonly acceptedAt: Date;
+    readonly accountId: string;
+    readonly idempotencyKey: string;
+    readonly now: Date;
+    readonly privacyVersion: string;
+    readonly requestId: string;
+  }): Promise<
+    | { readonly kind: 'accepted'; readonly recordedAt: Date }
+    | { readonly kind: 'idempotency-conflict' | 'not-found' | 'privacy-version-mismatch' }
+  >;
   withdrawConsent(input: {
     readonly accountId: string;
     readonly consent: 'location_processing' | 'privacy' | 'terms';
@@ -178,7 +209,7 @@ export class AccountService {
     this.pushTokens = dependencies.pushTokens;
     this.store = dependencies.store;
     this.consent = options.consent;
-    this.deletionDelayMs = options.deletionDelayMs ?? 7 * 24 * 60 * 60_000;
+    this.deletionDelayMs = options.deletionDelayMs ?? 0;
 
     if (!Number.isSafeInteger(this.deletionDelayMs) || this.deletionDelayMs < 0) {
       throw new RangeError('Account deletion delay must be a non-negative integer');
@@ -187,28 +218,55 @@ export class AccountService {
 
   async createAccount(input: CreateAccountInput, requestId: string): Promise<AccountView> {
     const now = this.clock.now();
-    this.assertCurrentConsent(input.consent, now);
+    this.assertCurrentConsent(input.legalAcceptance, input.locationConsent, now);
     const decision = await this.eligibility.verify(input.adultEligibilityToken, now);
     if (!decision.eligible) {
       throw new ApiModuleError('ACCOUNT_DISABLED', 'Players must be at least 18 years old', 403);
     }
 
     const passwordHash = await this.passwords.hash(input.password);
-    const result = await this.store.createAccount({
-      consent: input.consent,
+    const normalized = {
       displayName: input.displayName.trim(),
       eligibility: {
         attestedAt: decision.attestedAt,
         policyVersion: decision.policyVersion,
       },
       email: input.email.trim().toLowerCase(),
+      legalAcceptance: input.legalAcceptance,
+      locationConsent: input.locationConsent,
       now,
       passwordHash,
       requestId,
-    });
+    } as const;
+    const result =
+      this.store.createOfficePilotAccount === undefined
+        ? await this.store.createAccount({
+            consent: {
+              locationProcessingAcceptedAt:
+                input.locationConsent?.acceptedAt ?? input.legalAcceptance.acceptedAt,
+              privacyVersion: input.legalAcceptance.privacyVersion,
+              termsVersion: input.legalAcceptance.termsVersion,
+            },
+            displayName: normalized.displayName,
+            eligibility: normalized.eligibility,
+            email: normalized.email,
+            now,
+            passwordHash,
+            requestId,
+          })
+        : await this.store.createOfficePilotAccount(normalized);
 
     if (result.kind === 'email-conflict') {
       throw new ApiModuleError('CONFLICT', 'An account already exists for this email', 409);
+    }
+    if (input.locationConsent === null && this.store.createOfficePilotAccount === undefined) {
+      await this.store.withdrawConsent({
+        accountId: result.account.id,
+        consent: 'location_processing',
+        idempotencyKey: `registration-location-declined:${requestId}`,
+        now,
+        requestId,
+      });
     }
     return result.account;
   }
@@ -294,6 +352,66 @@ export class AccountService {
     };
   }
 
+  async setLocationConsent(
+    accountId: string,
+    input: {
+      readonly acceptedAt: string;
+      readonly idempotencyKey: string;
+      readonly privacyVersion: string;
+    },
+    requestId: string,
+  ): Promise<{ readonly recordedAt: string; readonly status: 'accepted' }> {
+    if (this.store.setLocationConsent === undefined) {
+      throw new ApiModuleError(
+        'INTERNAL_ERROR',
+        'Location-consent persistence is unavailable',
+        500,
+      );
+    }
+    const acceptedAt = new Date(input.acceptedAt);
+    const now = this.clock.now();
+    if (!Number.isFinite(acceptedAt.getTime()) || acceptedAt.getTime() > now.getTime()) {
+      throw new ApiModuleError(
+        'VALIDATION_FAILED',
+        'Location-processing consent time must be a valid past instant',
+        400,
+      );
+    }
+    if (input.privacyVersion !== this.consent.privacyVersion) {
+      throw new ApiModuleError('CONSENT_REQUIRED', 'Current privacy consent is required', 403);
+    }
+
+    const result = await this.store.setLocationConsent({
+      acceptedAt,
+      accountId,
+      idempotencyKey: input.idempotencyKey,
+      now,
+      privacyVersion: input.privacyVersion,
+      requestId,
+    });
+    if (result.kind === 'not-found') {
+      throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The account was not found', 404);
+    }
+    if (result.kind === 'privacy-version-mismatch') {
+      throw new ApiModuleError('CONSENT_REQUIRED', 'Current privacy consent is required', 403);
+    }
+    if (result.kind === 'idempotency-conflict') {
+      throw new ApiModuleError(
+        'IDEMPOTENCY_CONFLICT',
+        'The idempotency key was used for another consent request',
+        409,
+      );
+    }
+    if (result.kind !== 'accepted') {
+      throw new ApiModuleError(
+        'INTERNAL_ERROR',
+        'Location consent returned an invalid result',
+        500,
+      );
+    }
+    return { recordedAt: result.recordedAt.toISOString(), status: 'accepted' };
+  }
+
   async withdrawConsent(
     accountId: string,
     input: {
@@ -338,10 +456,14 @@ export class AccountService {
     };
   }
 
-  private assertCurrentConsent(consent: ConsentSubmission, now: Date): void {
+  private assertCurrentConsent(
+    legalAcceptance: LegalAcceptanceSubmission,
+    locationConsent: { readonly acceptedAt: string } | null,
+    now: Date,
+  ): void {
     if (
-      consent.termsVersion !== this.consent.termsVersion ||
-      consent.privacyVersion !== this.consent.privacyVersion
+      legalAcceptance.termsVersion !== this.consent.termsVersion ||
+      legalAcceptance.privacyVersion !== this.consent.privacyVersion
     ) {
       throw new ApiModuleError(
         'CONSENT_REQUIRED',
@@ -350,8 +472,22 @@ export class AccountService {
       );
     }
 
-    const acceptedAt = new Date(consent.locationProcessingAcceptedAt);
-    if (!Number.isFinite(acceptedAt.getTime()) || acceptedAt.getTime() > now.getTime()) {
+    const legalAcceptedAt = new Date(legalAcceptance.acceptedAt);
+    if (!Number.isFinite(legalAcceptedAt.getTime()) || legalAcceptedAt.getTime() > now.getTime()) {
+      throw new ApiModuleError(
+        'VALIDATION_FAILED',
+        'Terms and privacy acceptance time must be a valid past instant',
+        400,
+      );
+    }
+
+    const locationAcceptedAt =
+      locationConsent === null ? null : new Date(locationConsent.acceptedAt);
+    if (
+      locationAcceptedAt !== null &&
+      (!Number.isFinite(locationAcceptedAt.getTime()) ||
+        locationAcceptedAt.getTime() > now.getTime())
+    ) {
       throw new ApiModuleError(
         'VALIDATION_FAILED',
         'Location-processing consent time must be a valid past instant',
@@ -359,4 +495,11 @@ export class AccountService {
       );
     }
   }
+}
+
+export function createAccountService(
+  dependencies: ConstructorParameters<typeof AccountService>[0],
+  options: AccountServiceOptions,
+): AccountService {
+  return new AccountService(dependencies, options);
 }
