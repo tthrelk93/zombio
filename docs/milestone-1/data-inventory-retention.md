@@ -14,9 +14,10 @@ current shared constant is two minutes, which is inside that ceiling. Shorter
 retention wins.
 
 Redacted security-audit events expire 30 days after `occurredAt`. The shared
-`RETENTION.securityAuditMs` value now matches that policy. Provider deletion
-and expiry evidence remain open until the integrated runtime is exercised; the
-matching contract value does not prove enforcement.
+`RETENTION.securityAuditMs` value and `purge_expired_security_audits` function
+match that policy, and the real-service contract test exercises the function.
+Recurring production invocation remains open; a matching constant and callable
+function do not prove scheduled enforcement.
 
 ## Inventory
 
@@ -63,15 +64,22 @@ participants, round, outcome, source, timestamps, and an opaque token hash.
 
 ## Redaction rules
 
-Logging is allowlist-based. Approved fields are service, environment, event
-name, coarse outcome, numeric duration, opaque request ID, and documented
-low-cardinality error code. The serializer replaces coordinate, password,
+Logging must be allowlist-based. Approved fields are service, environment,
+event name, coarse outcome, numeric duration, opaque request ID, and documented
+low-cardinality error code. The serializer must replace coordinate, password,
 authorization, cookie, session, refresh, access, push-token, email, and report
 text fields before the record reaches any sink.
 
-Push payloads use the versioned contract allowlist. Unknown properties are
-discarded before serialization. Lock-screen copy does not name the nearby
-player or reveal distance, place, infection source, or report state.
+Push payloads use the versioned contract allowlist. Unknown properties and
+coordinate-shaped facts are rejected before serialization. Lock-screen copy
+does not name the nearby player or reveal distance, place, infection source,
+or report state.
+
+The integrated API worker and both load entrypoints route operational failures
+through the shared fixed-schema serializer. Its type does not accept exception
+text or caller-defined fields. The policy audit exercises the API and load
+sinks with hostile error content and checks that only the documented event,
+operation, outcome, component, schema version, and retryable flag are emitted.
 
 ## Deletion and holds
 
