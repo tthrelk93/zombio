@@ -1,0 +1,21 @@
+{
+  "name": "@zombio/notifications",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@zombio/contracts": "workspace:*",
+    "@zombio/test-support": "workspace:*",
+    "bullmq": "5.81.2",
+    "expo-server-sdk": "6.1.0",
+    "redis": "6.1.0",
+    "zod": "4.4.3"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@zombio/load",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "benchmark": "tsx src/service-cli.ts benchmark",
+    "smoke": "tsx src/service-cli.ts smoke",
+    "test": "pnpm --workspace-root exec vitest run --project load",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@zombio/contracts": "workspace:*",
+    "@zombio/test-support": "workspace:*",
+    "ws": "8.21.1"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": "../..",
+    "noEmit": true,
+    "paths": {
+      "@zombio/contracts": ["packages/contracts/src/index.ts"],
+      "@zombio/database": ["packages/database/src/index.ts"]
+    },
+    "types": ["node"]
+  },
+  "include": ["database-runtime.ts"]
+}
