@@ -1,5 +1,5 @@
 export { createDatabase } from './database';
-export { migrate, type MigrationResult } from './migrate';
+export { migrate, readMigrations, type MigrationDefinition, type MigrationResult } from './migrate';
 export * from './repositories/admin-simulation';
 export * from './repositories/game-runtime';
 export * from './repositories/identity-rounds';
