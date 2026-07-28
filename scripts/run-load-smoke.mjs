@@ -1,3 +1,24 @@
+import { spawnSync } from 'node:child_process';
+import process from 'node:process';
+import { fileURLToPath, URL } from 'node:url';
+
 import { runValidationEntrypoint } from './validation-contracts.mjs';
 
-runValidationEntrypoint('load-smoke', process.argv.slice(2));
+const arguments_ = process.argv.slice(2);
+if (arguments_.length === 1 && arguments_[0] === '--check-contract') {
+  runValidationEntrypoint('load-smoke', arguments_);
+} else if (arguments_.length === 0) {
+  const result = spawnSync(
+    'pnpm',
+    ['--filter', '@zombio/load', 'exec', 'tsx', 'src/service-cli.ts', 'smoke'],
+    {
+      cwd: fileURLToPath(new URL('..', import.meta.url)),
+      env: process.env,
+      stdio: 'inherit',
+    },
+  );
+  if (result.error !== undefined) throw result.error;
+  process.exitCode = result.status ?? 1;
+} else {
+  throw new Error('Usage: load-smoke [--check-contract]');
+}
