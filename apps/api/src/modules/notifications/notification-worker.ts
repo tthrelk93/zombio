@@ -121,6 +121,7 @@ export class NotificationWorker {
   async runOnce(): Promise<NotificationWorkerResult> {
     const now = this.now();
     const expired = await this.repository.discardExpired(now);
+    await this.processReceipts();
     const capacity = this.throttle.take(this.options.batchSize, now);
     if (capacity === 0) {
       return { claimed: 0, accepted: 0, retried: 0, discarded: 0, expired };
@@ -268,4 +269,14 @@ export class NotificationWorker {
     }
     return settled;
   }
+}
+
+export function createNotificationWorker(
+  repository: NotificationWorkerRepository,
+  provider: NotificationProvider,
+  tokenProtector: PushTokenProtector,
+  now: () => Date = () => new Date(),
+  options: Partial<NotificationWorkerOptions> = {},
+): NotificationWorker {
+  return new NotificationWorker(repository, provider, tokenProtector, now, options);
 }

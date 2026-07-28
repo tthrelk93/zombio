@@ -1,16 +1,24 @@
-import type { ServerWebSocketMessage } from '@zombio/contracts';
+import type { OfficePilotServerWebSocketMessage } from '@zombio/contracts';
 import type { GameEvent, RoundSnapshot } from '@zombio/game-engine';
 
 import type { GameRuntimeEventSink, GameRuntimeMutation, PersistedGameEvent } from './types';
 
 export interface GameRealtimeDelivery {
   readonly audienceParticipantId: string | null;
-  readonly message: ServerWebSocketMessage;
+  readonly message: OfficePilotServerWebSocketMessage;
 }
 
 export interface GameRealtimeSubscriber {
   readonly participantId: string;
-  send(message: ServerWebSocketMessage): Promise<void> | void;
+  send(message: OfficePilotServerWebSocketMessage): Promise<void> | void;
+}
+
+export interface NearbyRealtimeAlert {
+  readonly eventId: string;
+  readonly recipientParticipantId: string;
+  readonly roundId: string;
+  readonly observedAt: Date;
+  readonly expiresAt: Date;
 }
 
 function participantChanged(
@@ -93,6 +101,24 @@ export function gameRealtimeDeliveries(
       const delivery = participantChanged(event, state, event.initialZombieParticipantId);
       return delivery === null ? [] : [delivery];
     }
+    case 'round.final_stand_started':
+      return [
+        {
+          audienceParticipantId: null,
+          message: {
+            version: 1,
+            eventId: event.eventId,
+            occurredAt: new Date(event.occurredAt).toISOString(),
+            type: 'round.final_stand_started',
+            roundId: event.roundId,
+            survivorPlayerId: event.survivorPlayerId,
+            finalStandStartedAt: new Date(event.occurredAt).toISOString(),
+            finalStandEndsAt: new Date(event.endsAt).toISOString(),
+            safetyEndsAt: new Date(event.safetyEndsAt).toISOString(),
+            revision: event.revision,
+          },
+        },
+      ];
     case 'round.canceled':
     case 'round.concluded':
       return [
@@ -105,6 +131,7 @@ export function gameRealtimeDeliveries(
             type: 'round.ended',
             roundId: event.roundId,
             winnerPlayerId: state.winnerPlayerId,
+            winningSide: state.winningSide,
             revision: event.revision,
           },
         },
@@ -143,5 +170,24 @@ export class GameRealtimeHub implements GameRuntimeEventSink {
         await Promise.all(recipients.map(({ send }) => Promise.resolve(send(delivery.message))));
       }
     }
+  }
+
+  async publishNearbyAlert(alert: NearbyRealtimeAlert): Promise<void> {
+    const subscribers = this.rounds.get(alert.roundId);
+    if (subscribers === undefined) return;
+    const message: OfficePilotServerWebSocketMessage = {
+      version: 1,
+      eventId: alert.eventId,
+      occurredAt: alert.observedAt.toISOString(),
+      type: 'proximity.nearby',
+      roundId: alert.roundId,
+      proximityToken: null,
+      threat: true,
+      expiresAt: alert.expiresAt.toISOString(),
+    };
+    const recipients = [...subscribers].filter(
+      ({ participantId }) => participantId === alert.recipientParticipantId,
+    );
+    await Promise.all(recipients.map(({ send }) => Promise.resolve(send(message))));
   }
 }

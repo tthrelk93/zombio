@@ -1,4 +1,4 @@
-import { PushPayloadSchema, type PushPayload } from '@zombio/contracts';
+import { OfficePilotPushPayloadSchema, type OfficePilotPushPayload } from '@zombio/contracts';
 
 import type { PrivacySafeProviderData, PushDestination, PushMessage } from './types';
 
@@ -60,9 +60,9 @@ export class PushPayloadPolicyError extends Error {
   }
 }
 
-export function parsePrivacySafePushPayload(input: unknown): PushPayload {
+export function parsePrivacySafePushPayload(input: unknown): OfficePilotPushPayload {
   assertNoForbiddenFacts(input);
-  const result = PushPayloadSchema.safeParse(input);
+  const result = OfficePilotPushPayloadSchema.safeParse(input);
   if (!result.success) {
     throw new PushPayloadPolicyError(
       'Push payload does not match the shared notification contract',
@@ -74,7 +74,9 @@ export function parsePrivacySafePushPayload(input: unknown): PushPayload {
   return result.data;
 }
 
-export function toPrivacySafeProviderData(payload: PushPayload): PrivacySafeProviderData {
+export function toPrivacySafeProviderData(
+  payload: OfficePilotPushPayload,
+): PrivacySafeProviderData {
   const parsed = parsePrivacySafePushPayload(payload);
   const base = {
     notificationId: parsed.notificationId,
