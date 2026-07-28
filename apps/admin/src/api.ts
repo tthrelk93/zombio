@@ -1,4 +1,15 @@
 import { z } from 'zod';
+import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
+import {
+  AdminElevationTokenSchema,
+  AdminPasskeyAuthenticationOptionsSchema,
+  AdminPasskeyRegistrationOptionsSchema,
+  AdminPasskeySchema,
+  GeneralInviteCreatedSchema,
+  GeneralInvitePageSchema,
+  GeneralInviteSchema,
+  RoundReadinessSchema,
+} from '@zombio/contracts';
 
 import {
   developmentToolsEnabled,
@@ -9,10 +20,12 @@ import {
   type AdminRound,
   type AdminSession,
   type AuditEvent,
+  type GeneralInvite,
+  type GeneralInviteCreated,
   type DevelopmentGate,
   type Incident,
   type RedactedRoundEvent,
-  type RoundInvite,
+  type RoundReadiness,
   type SimulatedParticipant,
   type SimulationState,
 } from './domain';
@@ -50,19 +63,6 @@ const AdminRoundSchema = z.object({
 });
 
 const AdminRoundPageSchema = z.object({ rounds: z.array(AdminRoundSchema) });
-
-const RoundInviteSchema = z.object({
-  id: UuidSchema,
-  roundId: UuidSchema,
-  label: z.string().min(1).max(100),
-  code: z.string().min(1).max(256),
-  uses: z.number().int().nonnegative(),
-  maxUses: z.number().int().positive().nullable(),
-  expiresAt: TimestampSchema,
-  revokedAt: NullableTimestampSchema,
-});
-
-const RoundInvitePageSchema = z.object({ invites: z.array(RoundInviteSchema) });
 
 const SimulatedParticipantSchema = z.object({
   id: UuidSchema,
@@ -131,6 +131,7 @@ const AuditPageSchema = z.object({ events: z.array(AuditEventSchema) });
 interface RequestOptions {
   readonly method?: 'GET' | 'POST' | 'DELETE';
   readonly accessToken?: string;
+  readonly elevationToken?: string | undefined;
   readonly body?: unknown;
 }
 
@@ -138,12 +139,6 @@ export interface ApiClientOptions {
   readonly baseUrl: string;
   readonly developmentGate: DevelopmentGate;
   readonly fetcher?: typeof fetch;
-}
-
-export interface CreateInviteInput {
-  readonly label: string;
-  readonly expiresAt: string;
-  readonly maxUses: number | null;
 }
 
 export interface AddSimulatedParticipantInput {
@@ -190,6 +185,48 @@ export class AdminApiClient {
     };
   }
 
+  async registerInitialPasskey(
+    session: AdminSession,
+    name: string,
+    bootstrapSecret: string,
+  ): Promise<void> {
+    const administrator = requireAdministrator(session);
+    const challenge = AdminPasskeyRegistrationOptionsSchema.parse(
+      await this.request('/api/v1/admin/passkeys/registration-options', {
+        method: 'POST',
+        accessToken: administrator.accessToken,
+        body: { bootstrapSecret },
+      }),
+    );
+    const credential = await startRegistration({ optionsJSON: challenge.options as never });
+    AdminPasskeySchema.parse(
+      await this.request('/api/v1/admin/passkeys', {
+        method: 'POST',
+        accessToken: administrator.accessToken,
+        body: { challengeId: challenge.challengeId, credential, name },
+      }),
+    );
+  }
+
+  async elevate(session: AdminSession): Promise<AdminSession> {
+    const administrator = requireAdministrator(session);
+    const challenge = AdminPasskeyAuthenticationOptionsSchema.parse(
+      await this.request('/api/v1/admin/elevation-options', {
+        method: 'POST',
+        accessToken: administrator.accessToken,
+      }),
+    );
+    const credential = await startAuthentication({ optionsJSON: challenge.options as never });
+    const elevation = AdminElevationTokenSchema.parse(
+      await this.request('/api/v1/admin/elevations', {
+        method: 'POST',
+        accessToken: administrator.accessToken,
+        body: { challengeId: challenge.challengeId, credential },
+      }),
+    );
+    return { ...session, elevation };
+  }
+
   async signOut(session: AdminSession): Promise<void> {
     requireAdministrator(session);
     await this.request('/api/v1/sessions/current', {
@@ -202,58 +239,99 @@ export class AdminApiClient {
     const administrator = requireAdministrator(session);
     const payload = await this.request('/api/v1/admin/rounds?limit=100', {
       accessToken: administrator.accessToken,
+      elevationToken: administrator.elevation?.token,
     });
     return AdminRoundPageSchema.parse(payload).rounds;
   }
 
-  async listInvites(session: AdminSession, roundId: string): Promise<readonly RoundInvite[]> {
-    const administrator = requireAdministrator(session);
-    const payload = await this.request(`/api/v1/admin/rounds/${roundId}/invites`, {
-      accessToken: administrator.accessToken,
-    });
-    return RoundInvitePageSchema.parse(payload).invites;
-  }
-
-  async createInvite(
+  async createRound(
     session: AdminSession,
-    roundId: string,
-    input: CreateInviteInput,
-  ): Promise<RoundInvite> {
+    input: { readonly name: string; readonly safetyEndsAt: string; readonly startsAt: string },
+  ): Promise<{ readonly roundId: string }> {
     const administrator = requireAdministrator(session);
-    const label = input.label.trim();
-    if (label.length === 0) {
-      throw new Error('An invite label is required.');
-    }
-    const payload = await this.request(`/api/v1/admin/rounds/${roundId}/invites`, {
+    return (await this.request('/api/v1/admin/rounds', {
       method: 'POST',
       accessToken: administrator.accessToken,
-      body: { ...input, label },
-    });
-    return RoundInviteSchema.parse(payload);
+      elevationToken: administrator.elevation?.token,
+      body: input,
+    })) as { readonly roundId: string };
   }
 
-  async revokeInvite(
+  async cancelRound(session: AdminSession, roundId: string, auditReason: string): Promise<void> {
+    const administrator = requireAdministrator(session);
+    await this.request(`/api/v1/admin/rounds/${roundId}/cancellation`, {
+      method: 'POST',
+      accessToken: administrator.accessToken,
+      elevationToken: administrator.elevation?.token,
+      body: { reason: requireAuditReason(auditReason) },
+    });
+  }
+
+  async getRoundReadiness(session: AdminSession, roundId: string): Promise<RoundReadiness> {
+    const administrator = requireAdministrator(session);
+    return RoundReadinessSchema.parse(
+      await this.request(`/api/v1/admin/rounds/${roundId}/readiness`, {
+        accessToken: administrator.accessToken,
+        elevationToken: administrator.elevation?.token,
+      }),
+    );
+  }
+
+  async createGeneralInvite(
+    session: AdminSession,
+    roundId: string,
+    input: {
+      readonly expiresAt: string;
+      readonly idempotencyKey: string;
+      readonly maximumUses: number;
+    },
+  ): Promise<GeneralInviteCreated> {
+    const administrator = requireAdministrator(session);
+    return GeneralInviteCreatedSchema.parse(
+      await this.request(`/api/v1/admin/rounds/${roundId}/general-invites`, {
+        method: 'POST',
+        accessToken: administrator.accessToken,
+        elevationToken: administrator.elevation?.token,
+        body: input,
+      }),
+    );
+  }
+
+  async listGeneralInvites(
+    session: AdminSession,
+    roundId: string,
+  ): Promise<readonly GeneralInvite[]> {
+    const administrator = requireAdministrator(session);
+    return GeneralInvitePageSchema.parse(
+      await this.request(`/api/v1/admin/rounds/${roundId}/general-invites`, {
+        accessToken: administrator.accessToken,
+        elevationToken: administrator.elevation?.token,
+      }),
+    ).invites;
+  }
+
+  async revokeGeneralInvite(
     session: AdminSession,
     roundId: string,
     inviteId: string,
     auditReason: string,
-  ): Promise<RoundInvite> {
+  ): Promise<GeneralInvite> {
     const administrator = requireAdministrator(session);
-    const payload = await this.request(
-      `/api/v1/admin/rounds/${roundId}/invites/${inviteId}/revocation`,
-      {
+    return GeneralInviteSchema.parse(
+      await this.request(`/api/v1/admin/rounds/${roundId}/general-invites/${inviteId}/revocation`, {
         method: 'POST',
         accessToken: administrator.accessToken,
+        elevationToken: administrator.elevation?.token,
         body: { reason: requireAuditReason(auditReason) },
-      },
+      }),
     );
-    return RoundInviteSchema.parse(payload);
   }
 
   async getSimulation(session: AdminSession, round: AdminRound): Promise<SimulationState> {
     const administrator = requireSimulationRound(session, this.developmentEnabled, round);
     const payload = await this.request(`/api/v1/admin/development/rounds/${round.id}/simulation`, {
       accessToken: administrator.accessToken,
+      elevationToken: administrator.elevation?.token,
     });
     return SimulationStateSchema.parse(payload);
   }
@@ -268,6 +346,7 @@ export class AdminApiClient {
       {
         method: 'POST',
         accessToken: administrator.accessToken,
+        elevationToken: administrator.elevation?.token,
         body: { seed },
       },
     );
@@ -288,6 +367,7 @@ export class AdminApiClient {
       {
         method: 'POST',
         accessToken: administrator.accessToken,
+        elevationToken: administrator.elevation?.token,
         body: { milliseconds },
       },
     );
@@ -305,6 +385,7 @@ export class AdminApiClient {
       {
         method: 'POST',
         accessToken: administrator.accessToken,
+        elevationToken: administrator.elevation?.token,
         body: input,
       },
     );
@@ -330,6 +411,7 @@ export class AdminApiClient {
       {
         method: 'POST',
         accessToken: administrator.accessToken,
+        elevationToken: administrator.elevation?.token,
         body: {
           direction: input.direction,
           stepMeters: input.stepMeters,
@@ -344,6 +426,7 @@ export class AdminApiClient {
     const administrator = requireAdministrator(session);
     const payload = await this.request('/api/v1/admin/abuse-reports?limit=100', {
       accessToken: administrator.accessToken,
+      elevationToken: administrator.elevation?.token,
     });
     return IncidentPageSchema.parse(payload).reports.map((incident) => ({
       ...incident,
@@ -356,6 +439,7 @@ export class AdminApiClient {
     await this.request(`/api/v1/admin/players/${playerId}/moderation-actions`, {
       method: 'POST',
       accessToken: administrator.accessToken,
+      elevationToken: administrator.elevation?.token,
       body: { action: 'suspend', reason: requireAuditReason(auditReason) },
     });
   }
@@ -370,6 +454,7 @@ export class AdminApiClient {
     await this.request(`/api/v1/admin/players/${playerId}/moderation-actions`, {
       method: 'POST',
       accessToken: administrator.accessToken,
+      elevationToken: administrator.elevation?.token,
       body: {
         action: 'dismiss_report',
         reportId,
@@ -388,6 +473,7 @@ export class AdminApiClient {
     await this.request(`/api/v1/admin/rounds/${roundId}/players/${playerId}/forfeitures`, {
       method: 'POST',
       accessToken: administrator.accessToken,
+      elevationToken: administrator.elevation?.token,
       body: { reason: requireAuditReason(auditReason) },
     });
   }
@@ -399,7 +485,10 @@ export class AdminApiClient {
     const administrator = requireAdministrator(session);
     const payload = await this.request(
       `/api/v1/admin/rounds/${roundId}/events?view=redacted&limit=100`,
-      { accessToken: administrator.accessToken },
+      {
+        accessToken: administrator.accessToken,
+        elevationToken: administrator.elevation?.token,
+      },
     );
     return RedactedEventPageSchema.parse(payload).events.map((event) => ({
       ...event,
@@ -411,6 +500,7 @@ export class AdminApiClient {
     const administrator = requireAdministrator(session);
     const payload = await this.request('/api/v1/admin/audit-events?limit=100', {
       accessToken: administrator.accessToken,
+      elevationToken: administrator.elevation?.token,
     });
     return AuditPageSchema.parse(payload).events;
   }
@@ -419,6 +509,9 @@ export class AdminApiClient {
     const headers = new Headers({ Accept: 'application/json' });
     if (options.accessToken !== undefined) {
       headers.set('Authorization', `Bearer ${options.accessToken}`);
+    }
+    if (options.elevationToken !== undefined) {
+      headers.set('X-Admin-Elevation', options.elevationToken);
     }
     if (options.body !== undefined) {
       headers.set('Content-Type', 'application/json');
