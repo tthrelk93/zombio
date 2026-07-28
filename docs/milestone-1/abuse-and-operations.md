@@ -75,6 +75,17 @@ backlog, privileged access, deletion completion, and audit-expiry completion.
 Labels are low-cardinality and omit account, player, device, request-body,
 token, coordinate, and report values.
 
+The production API groups HTTP metrics into fixed route families and status
+classes. It does not use raw paths, account IDs, device IDs, request IDs, email
+addresses, or provider messages as metric labels. Framework request logging is
+off. Operational failures use the fixed event names in the shared contract,
+and the metrics endpoint requires its own bearer token.
+
+The location and runtime Redis services have separate health checks and
+credentials. An unknown key prefix or a command spanning both services is an
+operational failure. Do not weaken that boundary to recover a timer or inspect
+a player report.
+
 ### Incident response
 
 1. Contain the affected account, credential, route, processor, or round.
