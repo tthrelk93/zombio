@@ -16,7 +16,19 @@ import {
   RoundStatusSchema,
   TimestampSchema,
   UuidSchema,
+  WinningSideSchema,
 } from './common';
+import {
+  PublicDeletionCompletionSchema,
+  PublicDeletionRequestReceiptSchema,
+  PublicDeletionRequestSchema,
+  PublicDeletionVerificationSchema,
+  PublicRuntimeConfigurationSchema,
+  RoundRosterSchema,
+  LocationConsentReceiptSchema,
+  OfficePilotCreateAccountRequestSchema,
+  SetLocationConsentRequestSchema,
+} from './pilot';
 
 export const ConsentSchema = z.object({
   termsVersion: z.string().min(1).max(32),
@@ -103,6 +115,15 @@ export const DeviceRegistrationRequestSchema = z.object({
   timeZone: z.string().min(1).max(100),
 });
 
+export const ExpoPushTokenSchema = z
+  .string()
+  .regex(/^Expo(?:nent)?PushToken\[[A-Za-z0-9_-]+\]$/u)
+  .max(4096);
+
+export const OfficePilotDeviceRegistrationRequestSchema = DeviceRegistrationRequestSchema.extend({
+  pushToken: ExpoPushTokenSchema,
+});
+
 export const DeviceRegistrationSchema = z.object({
   deviceId: UuidSchema,
   platform: PlatformSchema,
@@ -118,6 +139,17 @@ export const RoundSummarySchema = z.object({
   participantCount: NonNegativeIntegerSchema,
   survivorCount: NonNegativeIntegerSchema,
   zombieCount: NonNegativeIntegerSchema,
+  winningSide: WinningSideSchema.nullable().optional(),
+  finalStandStartedAt: TimestampSchema.nullable().optional(),
+  finalStandEndsAt: TimestampSchema.nullable().optional(),
+  safetyEndsAt: TimestampSchema.nullable().optional(),
+});
+
+export const OfficePilotRoundSummarySchema = RoundSummarySchema.extend({
+  winningSide: WinningSideSchema.nullable(),
+  finalStandStartedAt: TimestampSchema.nullable(),
+  finalStandEndsAt: TimestampSchema.nullable(),
+  safetyEndsAt: TimestampSchema,
 });
 
 export const RoundListSchema = z.object({
@@ -172,6 +204,10 @@ export const RoundStateSchema = z.object({
   self: ParticipantSchema.nullable(),
   winnerPlayerId: UuidSchema.nullable(),
   revision: NonNegativeIntegerSchema,
+});
+
+export const OfficePilotRoundStateSchema = RoundStateSchema.extend({
+  round: OfficePilotRoundSummarySchema,
 });
 
 export const LocationSampleRequestSchema = z.object({
@@ -265,6 +301,26 @@ export const EmptyResponseSchema = z.null();
 
 export const REST_ROUTES = {
   health: { method: 'GET', path: '/health', response: HealthSchema },
+  runtimeConfiguration: {
+    method: 'GET',
+    path: '/api/v1/runtime-configuration',
+    authentication: 'none',
+    response: PublicRuntimeConfigurationSchema,
+  },
+  requestPublicDeletion: {
+    method: 'POST',
+    path: '/api/v1/public/deletion-requests',
+    authentication: 'none',
+    body: PublicDeletionRequestSchema,
+    response: PublicDeletionRequestReceiptSchema,
+  },
+  verifyPublicDeletion: {
+    method: 'POST',
+    path: '/api/v1/public/deletion-requests/verification',
+    authentication: 'none',
+    body: PublicDeletionVerificationSchema,
+    response: PublicDeletionCompletionSchema,
+  },
   createPreRegistrationEligibilityProof: {
     method: 'POST',
     path: '/api/v1/adult-eligibility-proofs',
@@ -275,7 +331,7 @@ export const REST_ROUTES = {
   createAccount: {
     method: 'POST',
     path: '/api/v1/accounts',
-    body: CreateAccountRequestSchema,
+    body: OfficePilotCreateAccountRequestSchema,
     response: AccountSchema,
   },
   getMe: { method: 'GET', path: '/api/v1/me', response: AccountSchema },
@@ -296,6 +352,12 @@ export const REST_ROUTES = {
     path: '/api/v1/me/consent-withdrawals',
     body: WithdrawConsentRequestSchema,
     response: ConsentWithdrawalReceiptSchema,
+  },
+  setLocationConsent: {
+    method: 'PUT',
+    path: '/api/v1/me/location-consent',
+    body: SetLocationConsentRequestSchema,
+    response: LocationConsentReceiptSchema,
   },
   deleteMe: {
     method: 'POST',
@@ -324,7 +386,7 @@ export const REST_ROUTES = {
     method: 'PUT',
     path: '/api/v1/devices/:deviceId',
     params: DevicePathParamsSchema,
-    body: DeviceRegistrationRequestSchema,
+    body: OfficePilotDeviceRegistrationRequestSchema,
     response: DeviceRegistrationSchema,
   },
   listRounds: {
@@ -338,6 +400,12 @@ export const REST_ROUTES = {
     path: '/api/v1/rounds/:roundId',
     params: RoundPathParamsSchema,
     response: RoundStateSchema,
+  },
+  getRoundRoster: {
+    method: 'GET',
+    path: '/api/v1/rounds/:roundId/roster',
+    params: RoundPathParamsSchema,
+    response: RoundRosterSchema,
   },
   joinRound: {
     method: 'POST',

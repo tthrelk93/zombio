@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "5.5.0",
+    "@simplewebauthn/browser": "13.3.0",
     "@tanstack/react-query": "5.101.4",
     "@zombio/contracts": "workspace:*",
     "@zombio/test-support": "workspace:*",
