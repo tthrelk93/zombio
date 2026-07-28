@@ -6,6 +6,7 @@ import {
   ParticipantStateSchema,
   TimestampSchema,
   UuidSchema,
+  WinningSideSchema,
 } from './common';
 import { ErrorCodeSchema } from './errors';
 import { LocationSampleRequestSchema, RoundStateSchema } from './rest';
@@ -85,6 +86,17 @@ export const RoundEndedMessageSchema = ServerEnvelopeSchema.extend({
   type: z.literal('round.ended'),
   roundId: UuidSchema,
   winnerPlayerId: UuidSchema.nullable(),
+  winningSide: WinningSideSchema.nullable().optional(),
+  revision: NonNegativeIntegerSchema,
+});
+
+export const RoundFinalStandStartedMessageSchema = ServerEnvelopeSchema.extend({
+  type: z.literal('round.final_stand_started'),
+  roundId: UuidSchema,
+  survivorPlayerId: UuidSchema,
+  finalStandStartedAt: TimestampSchema,
+  finalStandEndsAt: TimestampSchema,
+  safetyEndsAt: TimestampSchema,
   revision: NonNegativeIntegerSchema,
 });
 
@@ -106,3 +118,17 @@ export const ServerWebSocketMessageSchema = z.discriminatedUnion('type', [
   ServerErrorMessageSchema,
 ]);
 export type ServerWebSocketMessage = z.infer<typeof ServerWebSocketMessageSchema>;
+
+export const OfficePilotServerWebSocketMessageSchema = z.discriminatedUnion('type', [
+  ConnectionReadyMessageSchema,
+  RoundSnapshotMessageSchema,
+  ParticipantChangedMessageSchema,
+  ProximityNearbyMessageSchema,
+  InfectionChangedMessageSchema,
+  RoundFinalStandStartedMessageSchema,
+  RoundEndedMessageSchema,
+  ServerErrorMessageSchema,
+]);
+export type OfficePilotServerWebSocketMessage = z.infer<
+  typeof OfficePilotServerWebSocketMessageSchema
+>;

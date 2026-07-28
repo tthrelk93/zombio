@@ -1,5 +1,10 @@
 export const OPERATIONAL_EVENT_NAMES = [
   'api.game-timer.failed',
+  'api.final-stand-timer.failed',
+  'api.safety-timer.failed',
+  'api.deletion-worker.failed',
+  'api.retention-worker.failed',
+  'api.expo-receipt-worker.failed',
   'api.location-reconciliation.failed',
   'api.notification-worker.failed',
   'load.service.failed',
@@ -13,6 +18,11 @@ export interface OperationalEvent {
   readonly event: OperationalEventName;
   readonly operation:
     | 'game-timer'
+    | 'final-stand-timer'
+    | 'safety-timer'
+    | 'deletion-worker'
+    | 'retention-worker'
+    | 'expo-receipt-worker'
     | 'location-reconciliation'
     | 'notification-worker'
     | 'service-load'

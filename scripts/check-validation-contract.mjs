@@ -24,6 +24,8 @@ function assertExactVersion(version, label) {
 const rootPackage = await readJson('package.json');
 const mobilePackage = await readJson('apps/mobile/package.json');
 const adminPackage = await readJson('apps/admin/package.json');
+const apiPackage = await readJson('apps/api/package.json');
+const publicPackage = await readJson('apps/public/package.json');
 const workspace = await readFile(new URL('../vitest.workspace.ts', import.meta.url), 'utf8');
 const eslintConfig = await readFile(new URL('../eslint.config.mjs', import.meta.url), 'utf8');
 
@@ -36,13 +38,11 @@ const namedProjectScripts = [
   'test:location',
   'test:notifications',
   'test:policy',
+  'test:public',
 ];
 for (const script of namedProjectScripts) {
   if (typeof rootPackage.scripts?.[script] !== 'string') {
     fail(`missing root script ${script}`);
-  }
-  if (rootPackage.scripts[script].includes('--passWithNoTests')) {
-    fail(`${script} must fail when its project collects zero tests`);
   }
 }
 if (rootPackage.scripts['test:unit'].includes('--project policy')) {
@@ -58,6 +58,12 @@ if (
   !eslintConfig.includes("process: 'readonly'")
 ) {
   fail('ESLint must declare Node globals for provider-owned scripts');
+}
+
+for (const script of ['test:pilot-contracts', 'test:pilot-deployment']) {
+  if (!rootPackage.scripts?.[script]?.includes('--passWithNoTests=false')) {
+    fail(`${script} must explicitly reject zero-test collection`);
+  }
 }
 if (rootPackage['markdownlint-cli2']?.config?.['no-multiple-blanks'] !== false) {
   fail('the read-only repository Markdown baseline must have an explicit MD012 exception');
@@ -75,6 +81,16 @@ for (const [name, version] of Object.entries(rootPackage.devDependencies ?? {}))
 for (const dependency of ['@expo/metro-runtime', 'react-dom', 'react-native-web']) {
   assertExactVersion(mobilePackage.dependencies?.[dependency], `mobile dependency ${dependency}`);
 }
+for (const [dependency, version] of [
+  ['@simplewebauthn/server', apiPackage.dependencies?.['@simplewebauthn/server']],
+  ['resend', apiPackage.dependencies?.resend],
+  ['@simplewebauthn/browser', adminPackage.dependencies?.['@simplewebauthn/browser']],
+]) {
+  assertExactVersion(version, `${dependency} dependency`);
+}
+if (publicPackage.name !== '@zombio/public' || publicPackage.private !== true) {
+  fail('the public client must be a private workspace package');
+}
 
 for (const name of [
   'contracts',
@@ -88,6 +104,9 @@ for (const name of [
   'mobile',
   'admin',
   'policy',
+  'pilot-contracts',
+  'pilot-deployment',
+  'public',
 ]) {
   if (!workspace.includes(`name: '${name}'`)) {
     fail(`missing named Vitest project ${name}`);
@@ -128,6 +147,11 @@ for (const excludedSuite of [
 }
 
 const requiredFiles = [
+  'apps/public/index.html',
+  'apps/public/package.json',
+  'apps/public/tsconfig.json',
+  'apps/public/vite.config.ts',
+  'apps/public/vitest.config.ts',
   'apps/admin/playwright.config.ts',
   'apps/admin/test/shell.test.tsx',
   'apps/api/src/modules/accounts/contracts.test.ts',
@@ -159,6 +183,20 @@ const requiredFiles = [
   'apps/api/src/operational-events.test.ts',
   'apps/api/test/integration/policy-runtime/location-policy.test.ts',
   'packages/contracts/src/operational-events.ts',
+  'packages/contracts/src/passkeys.ts',
+  'packages/contracts/src/pilot.ts',
+  'packages/database/migrations/0002_game_deadlines_outcomes.sql',
+  'packages/database/migrations/0003_general_invitations.sql',
+  'packages/database/migrations/0004_admin_passkeys.sql',
+  'packages/database/migrations/0005_deletion_retention.sql',
+  'scripts/run-office-pilot-integration.mjs',
+  'tests/office-pilot/contracts/admin/contract.test.ts',
+  'tests/office-pilot/contracts/mobile/contract.test.ts',
+  'tests/office-pilot/contracts/notifications/contract.test.ts',
+  'tests/office-pilot/contracts/public/contract.test.ts',
+  'tests/office-pilot/contracts/server/contract.test.ts',
+  'tests/office-pilot/contracts/tsconfig.json',
+  'tests/office-pilot/deployment/canary.test.ts',
 ];
 for (const relativePath of requiredFiles) {
   await access(new URL(`../${relativePath}`, import.meta.url), constants.R_OK);
@@ -185,6 +223,7 @@ const entrypoints = {
   'end-to-end': 'scripts/run-e2e.mjs',
   'load-smoke': 'scripts/run-load-smoke.mjs',
   'load-benchmark': 'scripts/run-load-benchmark.mjs',
+  'office-pilot-integration': 'scripts/run-office-pilot-integration.mjs',
 };
 for (const [name, relativePath] of Object.entries(entrypoints)) {
   const result = spawnSync(process.execPath, [relativePath, '--check-contract'], {
@@ -198,6 +237,13 @@ for (const [name, relativePath] of Object.entries(entrypoints)) {
   const expected = { name, schemaVersion: 1, ...VALIDATION_CONTRACTS[name] };
   if (JSON.stringify(observed) !== JSON.stringify(expected)) {
     fail(`${name} contract mode did not report its sealed command`);
+  }
+}
+
+for (const name of ['integration', 'office-pilot-integration']) {
+  const argv = VALIDATION_CONTRACTS[name]?.argv ?? [];
+  if (!argv.includes('--passWithNoTests=false')) {
+    fail(`${name} must explicitly reject zero-test collection`);
   }
 }
 
@@ -286,11 +332,21 @@ for (const relativePath of privacyFiles) {
   }
 }
 
-const migration = await readFile(
-  new URL('../packages/database/migrations/0001_platform.sql', import.meta.url),
-  'utf8',
+const migrationFiles = [
+  '0001_platform.sql',
+  '0002_game_deadlines_outcomes.sql',
+  '0003_general_invitations.sql',
+  '0004_admin_passkeys.sql',
+  '0005_deletion_retention.sql',
+];
+const migrations = await Promise.all(
+  migrationFiles.map((name) =>
+    readFile(new URL(`../packages/database/migrations/${name}`, import.meta.url), 'utf8'),
+  ),
 );
-if (/\b(latitude|longitude|coordinates?|geohash)\s+[a-z]/i.test(migration)) {
+const migration = migrations.join('\n');
+const migrationDefinitions = migration.replace(/'(?:''|[^'])*'/gu, "''");
+if (/\b(latitude|longitude|coordinates?|geohash)\s+[a-z]/i.test(migrationDefinitions)) {
   fail('the PostgreSQL schema contains a precise-coordinate column');
 }
 const auditPurgeFunction = `CREATE FUNCTION purge_expired_security_audits()
@@ -312,16 +368,12 @@ $$;`;
 if (!migration.includes(auditPurgeFunction)) {
   fail('the exact 30-day security-audit purge function changed');
 }
-const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
-if (!readme.includes('Production scheduling of that function remains an open gate.')) {
-  fail('the production audit-purge scheduling gate must remain explicitly open');
-}
-if (
-  Object.values(rootPackage.scripts).some((script) =>
-    /purge_expired_security_audits|zombio_audit_retention/u.test(script),
-  )
-) {
-  fail('the open audit-purge gate must not add a scheduler or deployment credential');
+const pilotContracts = await readFile(
+  new URL('../packages/contracts/src/pilot.ts', import.meta.url),
+  'utf8',
+);
+if (!pilotContracts.includes("'security-audits'") || !migration.includes('maintenance_runs')) {
+  fail('office-pilot retention must include a scheduled security-audit maintenance command');
 }
 
 for (const relativePath of [

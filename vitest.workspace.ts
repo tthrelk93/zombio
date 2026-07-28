@@ -1,4 +1,11 @@
+import { fileURLToPath } from 'node:url';
+
 import { defineWorkspace } from 'vitest/config';
+
+const contractsSource = fileURLToPath(
+  new URL('./packages/contracts/src/index.ts', import.meta.url),
+);
+const databaseSource = fileURLToPath(new URL('./packages/database/src/index.ts', import.meta.url));
 
 export const POLICY_PROVIDER_CANARIES = {
   api: 'apps/api/src/modules/location/contracts.test.ts',
@@ -11,6 +18,33 @@ export const POLICY_PROVIDER_CANARIES = {
 } as const;
 
 export default defineWorkspace([
+  {
+    resolve: {
+      alias: {
+        '@zombio/contracts': contractsSource,
+        '@zombio/database': databaseSource,
+      },
+    },
+    test: {
+      name: 'pilot-contracts',
+      root: '.',
+      environment: 'node',
+      include: ['tests/office-pilot/contracts/**/*.test.ts'],
+    },
+  },
+  {
+    resolve: {
+      alias: {
+        '@zombio/contracts': contractsSource,
+      },
+    },
+    test: {
+      name: 'pilot-deployment',
+      root: '.',
+      environment: 'node',
+      include: ['tests/office-pilot/deployment/**/*.test.ts'],
+    },
+  },
   {
     test: {
       name: 'contracts',
@@ -81,13 +115,21 @@ export default defineWorkspace([
       name: 'mobile',
       root: 'apps/mobile',
       environment: 'node',
-      include: ['test/**/*.test.ts'],
+      include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
     },
   },
   {
     test: {
       name: 'admin',
       root: 'apps/admin',
+      environment: 'jsdom',
+      include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
+    },
+  },
+  {
+    test: {
+      name: 'public',
+      root: 'apps/public',
       environment: 'jsdom',
       include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
     },

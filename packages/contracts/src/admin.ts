@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { GAME_RULES } from './constants';
+
 import {
   AccountStatusSchema,
   NonNegativeIntegerSchema,
@@ -7,7 +9,25 @@ import {
   RoundStatusSchema,
   TimestampSchema,
   UuidSchema,
+  WinningSideSchema,
 } from './common';
+import {
+  CreateGeneralInviteRequestSchema,
+  GeneralInviteCreatedSchema,
+  GeneralInvitePageSchema,
+  GeneralInviteSchema,
+  RevokeGeneralInviteRequestSchema,
+  RoundReadinessSchema,
+} from './pilot';
+import {
+  AdminElevationTokenSchema,
+  AdminPasskeyAuthenticationOptionsSchema,
+  AdminPasskeyAuthenticationVerificationSchema,
+  AdminPasskeyRegistrationOptionsRequestSchema,
+  AdminPasskeyRegistrationOptionsSchema,
+  AdminPasskeyRegistrationVerificationSchema,
+  AdminPasskeySchema,
+} from './passkeys';
 
 export const AdminRoundSchema = z.object({
   id: UuidSchema,
@@ -19,6 +39,43 @@ export const AdminRoundSchema = z.object({
   survivorCount: NonNegativeIntegerSchema,
   zombieCount: NonNegativeIntegerSchema,
   eventRevision: NonNegativeIntegerSchema,
+  winningSide: WinningSideSchema.nullable().optional(),
+  winnerPlayerId: UuidSchema.nullable().optional(),
+  finalStandStartedAt: TimestampSchema.nullable().optional(),
+  finalStandEndsAt: TimestampSchema.nullable().optional(),
+  safetyEndsAt: TimestampSchema.nullable().optional(),
+  readiness: RoundReadinessSchema.optional(),
+});
+
+export const AdminCreateRoundRequestSchema = z
+  .object({
+    name: z.string().trim().min(1).max(100),
+    startsAt: TimestampSchema,
+    safetyEndsAt: TimestampSchema,
+  })
+  .refine((value) => Date.parse(value.safetyEndsAt) > Date.parse(value.startsAt), {
+    message: 'safetyEndsAt must be after startsAt',
+    path: ['safetyEndsAt'],
+  })
+  .refine(
+    (value) =>
+      Date.parse(value.safetyEndsAt) <=
+      Date.parse(value.startsAt) + GAME_RULES.maximumRoundDurationMs,
+    {
+      message: 'safetyEndsAt must be no more than eight hours after startsAt',
+      path: ['safetyEndsAt'],
+    },
+  );
+
+export const AdminRoundMutationReceiptSchema = z.object({
+  roundId: UuidSchema,
+  status: RoundStatusSchema,
+  acceptedAt: TimestampSchema,
+  eventRevision: NonNegativeIntegerSchema,
+});
+
+export const AdminCancelRoundRequestSchema = z.object({
+  reason: z.string().trim().min(1).max(1000),
 });
 
 export const AdminRoundPageSchema = z.object({
@@ -116,13 +173,85 @@ export const AdminListQuerySchema = z.object({
 });
 export const AdminRoundPathParamsSchema = z.object({ roundId: UuidSchema });
 export const AdminPlayerPathParamsSchema = z.object({ playerId: UuidSchema });
+export const AdminInvitePathParamsSchema = AdminRoundPathParamsSchema.extend({
+  inviteId: UuidSchema,
+});
 
 export const ADMIN_ROUTES = {
+  createRound: {
+    method: 'POST',
+    path: '/api/v1/admin/rounds',
+    body: AdminCreateRoundRequestSchema,
+    response: AdminRoundMutationReceiptSchema,
+    authorization: 'admin-elevation',
+  },
+  cancelRound: {
+    method: 'POST',
+    path: '/api/v1/admin/rounds/:roundId/cancellation',
+    params: AdminRoundPathParamsSchema,
+    body: AdminCancelRoundRequestSchema,
+    response: AdminRoundMutationReceiptSchema,
+    authorization: 'admin-elevation',
+  },
+  getRoundReadiness: {
+    method: 'GET',
+    path: '/api/v1/admin/rounds/:roundId/readiness',
+    params: AdminRoundPathParamsSchema,
+    response: RoundReadinessSchema,
+    authorization: 'admin-elevation',
+  },
+  createGeneralInvite: {
+    method: 'POST',
+    path: '/api/v1/admin/rounds/:roundId/general-invites',
+    params: AdminRoundPathParamsSchema,
+    body: CreateGeneralInviteRequestSchema,
+    response: GeneralInviteCreatedSchema,
+    authorization: 'admin-elevation',
+  },
+  listGeneralInvites: {
+    method: 'GET',
+    path: '/api/v1/admin/rounds/:roundId/general-invites',
+    params: AdminRoundPathParamsSchema,
+    response: GeneralInvitePageSchema,
+    authorization: 'admin-elevation',
+  },
+  revokeGeneralInvite: {
+    method: 'POST',
+    path: '/api/v1/admin/rounds/:roundId/general-invites/:inviteId/revocation',
+    params: AdminInvitePathParamsSchema,
+    body: RevokeGeneralInviteRequestSchema,
+    response: GeneralInviteSchema,
+    authorization: 'admin-elevation',
+  },
+  beginPasskeyRegistration: {
+    method: 'POST',
+    path: '/api/v1/admin/passkeys/registration-options',
+    body: AdminPasskeyRegistrationOptionsRequestSchema,
+    response: AdminPasskeyRegistrationOptionsSchema,
+  },
+  verifyPasskeyRegistration: {
+    method: 'POST',
+    path: '/api/v1/admin/passkeys',
+    body: AdminPasskeyRegistrationVerificationSchema,
+    response: AdminPasskeySchema,
+  },
+  beginPasskeyAuthentication: {
+    method: 'POST',
+    path: '/api/v1/admin/elevation-options',
+    response: AdminPasskeyAuthenticationOptionsSchema,
+  },
+  verifyPasskeyAuthentication: {
+    method: 'POST',
+    path: '/api/v1/admin/elevations',
+    body: AdminPasskeyAuthenticationVerificationSchema,
+    response: AdminElevationTokenSchema,
+  },
   createSimulationRound: {
     method: 'POST',
     path: '/api/v1/admin/simulation/rounds',
     body: AdminCreateSimulationRoundRequestSchema,
     response: AdminSimulationMutationReceiptSchema,
+    authorization: 'admin-elevation',
   },
   advanceSimulation: {
     method: 'POST',
@@ -130,6 +259,7 @@ export const ADMIN_ROUTES = {
     params: AdminRoundPathParamsSchema,
     body: AdminAdvanceSimulationRequestSchema,
     response: AdminSimulationMutationReceiptSchema,
+    authorization: 'admin-elevation',
   },
   setSimulationProximity: {
     method: 'PUT',
@@ -137,30 +267,35 @@ export const ADMIN_ROUTES = {
     params: AdminRoundPathParamsSchema,
     body: AdminSetSimulationProximityRequestSchema,
     response: AdminSimulationMutationReceiptSchema,
+    authorization: 'admin-elevation',
   },
   listRounds: {
     method: 'GET',
     path: '/api/v1/admin/rounds',
     query: AdminListQuerySchema,
     response: AdminRoundPageSchema,
+    authorization: 'admin-elevation',
   },
   getRound: {
     method: 'GET',
     path: '/api/v1/admin/rounds/:roundId',
     params: AdminRoundPathParamsSchema,
     response: AdminRoundSchema,
+    authorization: 'admin-elevation',
   },
   listPlayers: {
     method: 'GET',
     path: '/api/v1/admin/players',
     query: AdminListQuerySchema,
     response: AdminPlayerPageSchema,
+    authorization: 'admin-elevation',
   },
   listReports: {
     method: 'GET',
     path: '/api/v1/admin/abuse-reports',
     query: AdminListQuerySchema,
     response: AdminAbuseReportPageSchema,
+    authorization: 'admin-elevation',
   },
   moderatePlayer: {
     method: 'POST',
@@ -168,11 +303,13 @@ export const ADMIN_ROUTES = {
     params: AdminPlayerPathParamsSchema,
     body: ModerationActionRequestSchema,
     response: ModerationActionReceiptSchema,
+    authorization: 'admin-elevation',
   },
   listAuditEvents: {
     method: 'GET',
     path: '/api/v1/admin/audit-events',
     query: AdminListQuerySchema,
     response: AdminAuditPageSchema,
+    authorization: 'admin-elevation',
   },
 } as const;

@@ -39,8 +39,11 @@
     "test:mobile": "vitest run --project mobile",
     "test:notifications": "vitest run --project notifications",
     "test:policy": "vitest run --project policy",
+    "test:pilot-contracts": "vitest run --project pilot-contracts --passWithNoTests=false",
+    "test:pilot-deployment": "vitest run --project pilot-deployment --passWithNoTests=false",
     "test:test-support": "vitest run --project test-support",
-    "test:unit": "vitest run --project contracts --project database --project test-support --project game-engine --project api --project location --project notifications --project load --project mobile --project admin",
+    "test:public": "vitest run --project public",
+    "test:unit": "vitest run --project contracts --project database --project test-support --project game-engine --project api --project location --project notifications --project load --project mobile --project admin --project public",
     "typecheck": "turbo run typecheck",
     "validate": "pnpm check && pnpm mobile:config && pnpm docker:config",
     "validate:foundation": "./scripts/validate-foundation.sh"
@@ -72,6 +75,7 @@
     "typescript": "5.9.3",
     "typescript-eslint": "8.65.0",
     "vite": "8.1.5",
-    "vitest": "3.2.4"
+    "vitest": "3.2.4",
+    "yaml": "2.9.0"
   }
 }
