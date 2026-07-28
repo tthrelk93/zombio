@@ -249,6 +249,51 @@ export class PostgresNotificationRepository {
     });
   }
 
+  async enqueueNearbyAlert(input: {
+    readonly eventId: string;
+    readonly recipientParticipantId: string;
+    readonly roundId: string;
+    readonly observedAt: Date;
+    readonly expiresAt: Date;
+  }): Promise<number> {
+    assertValidDate(input.observedAt, 'observedAt');
+    assertValidDate(input.expiresAt, 'expiresAt');
+    if (input.expiresAt.getTime() <= input.observedAt.getTime()) {
+      throw new RangeError('Nearby alert expiration must follow observation');
+    }
+    const devices = await this.database
+      .selectFrom('round_participants as participant')
+      .innerJoin('players as player', 'player.id', 'participant.player_id')
+      .innerJoin('accounts as account', 'account.id', 'player.account_id')
+      .innerJoin('devices as device', 'device.account_id', 'account.id')
+      .select('device.id as device_id')
+      .where('participant.id', '=', input.recipientParticipantId)
+      .where('participant.round_id', '=', input.roundId)
+      .where('account.status', '=', 'active')
+      .where('device.revoked_at', 'is', null)
+      .execute();
+    let enqueued = 0;
+    for (const device of devices) {
+      const result = await this.enqueueUnique({
+        eventId: input.eventId,
+        deviceId: device.device_id,
+        notificationType: 'proximity.nearby_zombie',
+        payload: {
+          version: 1,
+          notificationId: input.eventId,
+          roundId: input.roundId,
+          type: 'proximity.nearby_zombie',
+          observedAt: input.observedAt.toISOString(),
+          expiresAt: input.expiresAt.toISOString(),
+        },
+        availableAt: input.observedAt,
+        expiresAt: input.expiresAt,
+      });
+      if (result.enqueued) enqueued += 1;
+    }
+    return enqueued;
+  }
+
   async claimReady(input: ClaimNotificationsInput): Promise<readonly ClaimedNotification[]> {
     assertValidDate(input.now, 'now');
     assertValidDate(input.staleBefore, 'staleBefore');

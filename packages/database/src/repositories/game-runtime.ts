@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
-import type { InfectionStatus, ParticipantState, RoundStatus } from '@zombio/contracts';
+import {
+  GAME_RULES,
+  type InfectionStatus,
+  type ParticipantState,
+  type RoundStatus,
+  type WinningSide,
+} from '@zombio/contracts';
 import { Kysely, PostgresDialect, type Transaction } from 'kysely';
 import type pg from 'pg';
 
@@ -65,10 +71,17 @@ interface RoundSnapshot {
   readonly endedAt: number | null;
   readonly selectionSeed: number | null;
   readonly initialZombieParticipantId: string | null;
+  readonly safetyEndsAt: number | null;
+  readonly finalStandStartedAt: number | null;
+  readonly finalStandEndsAt: number | null;
+  readonly finalStandSurvivorParticipantId: string | null;
+  readonly finalStandSurvivorPlayerId: string | null;
   readonly participants: readonly RuntimeParticipantSnapshot[];
   readonly infections: readonly RuntimeInfectionSnapshot[];
   readonly winnerParticipantId: string | null;
   readonly winnerPlayerId: string | null;
+  readonly winningSide: WinningSide | null;
+  readonly conclusionReason: 'final_stand' | 'safety_cutoff' | null;
   readonly outcome: 'winner' | 'no-winner' | null;
   readonly revision: number;
   readonly lastEventAt: number | null;
@@ -88,6 +101,7 @@ type GameEvent =
       readonly seed: number;
       readonly algorithm: 'mulberry32-stable-player-v1';
       readonly initialZombieParticipantId: string;
+      readonly safetyEndsAt: number;
     })
   | (EventEnvelope & {
       readonly type: 'round.canceled';
@@ -124,10 +138,19 @@ type GameEvent =
       readonly canceledInfectionAttemptId: string | null;
     })
   | (EventEnvelope & {
+      readonly type: 'round.final_stand_started';
+      readonly survivorParticipantId: string;
+      readonly survivorPlayerId: string;
+      readonly endsAt: number;
+      readonly safetyEndsAt: number;
+    })
+  | (EventEnvelope & {
       readonly type: 'round.concluded';
       readonly outcome: 'winner' | 'no-winner';
       readonly winnerParticipantId: string | null;
       readonly winnerPlayerId: string | null;
+      readonly winningSide: WinningSide | null;
+      readonly reason: 'final_stand' | 'safety_cutoff';
     })
   | (EventEnvelope & {
       readonly type: 'command.rejected';
@@ -224,8 +247,14 @@ export interface RuntimeDeadline {
 interface RoundRow {
   readonly id: string;
   readonly status: RoundSnapshot['status'];
+  readonly starts_at: Date;
   readonly ended_at: Date | null;
   readonly winner_player_id: string | null;
+  readonly winning_side: WinningSide | null;
+  readonly safety_ends_at: Date | null;
+  readonly final_stand_started_at: Date | null;
+  readonly final_stand_ends_at: Date | null;
+  readonly final_stand_survivor_player_id: string | null;
   readonly event_revision: number;
 }
 
@@ -243,6 +272,7 @@ const NOTIFICATION_LIFETIME_MS = 24 * 60 * 60_000;
 
 function createInitialRound(
   roundId: string,
+  safetyEndsAt: number,
   participants: readonly { readonly participantId: string; readonly playerId: string }[],
 ): RoundSnapshot {
   return {
@@ -253,6 +283,11 @@ function createInitialRound(
     endedAt: null,
     selectionSeed: null,
     initialZombieParticipantId: null,
+    safetyEndsAt,
+    finalStandStartedAt: null,
+    finalStandEndsAt: null,
+    finalStandSurvivorParticipantId: null,
+    finalStandSurvivorPlayerId: null,
     participants: participants.map((participant) => ({
       ...participant,
       state: 'survivor',
@@ -268,6 +303,8 @@ function createInitialRound(
     infections: [],
     winnerParticipantId: null,
     winnerPlayerId: null,
+    winningSide: null,
+    conclusionReason: null,
     outcome: null,
     revision: 0,
     lastEventAt: null,
@@ -393,6 +430,12 @@ function eventParticipants(event: GameEvent): {
         subjectParticipantId: event.participantId,
         infectionAttemptId: event.canceledInfectionAttemptId,
       };
+    case 'round.final_stand_started':
+      return {
+        actorParticipantId: null,
+        subjectParticipantId: event.survivorParticipantId,
+        infectionAttemptId: null,
+      };
     case 'round.started':
     case 'round.canceled':
     case 'round.concluded':
@@ -421,6 +464,7 @@ function notificationRecipients(event: GameEvent, state: RoundSnapshot): readonl
       return [event.participantId];
     case 'round.started':
     case 'round.canceled':
+    case 'round.final_stand_started':
     case 'round.concluded':
       return state.participants.map(({ participantId }) => participantId);
     case 'participant.forfeited':
@@ -434,6 +478,7 @@ function notificationPayload(
   event: GameEvent,
   eventId: string,
   playerId: string,
+  state: RoundSnapshot,
 ): {
   readonly notificationType: string;
   readonly payload: Readonly<Record<string, unknown>>;
@@ -441,7 +486,14 @@ function notificationPayload(
   const base = { version: 1, notificationId: eventId, roundId: event.roundId } as const;
   switch (event.type) {
     case 'round.started':
-      return { notificationType: event.type, payload: { ...base, type: event.type } };
+      return {
+        notificationType: event.type,
+        payload: {
+          ...base,
+          type: event.type,
+          safetyEndsAt: new Date(event.safetyEndsAt).toISOString(),
+        },
+      };
     case 'round.canceled':
       return {
         notificationType: 'round.ended',
@@ -482,6 +534,17 @@ function notificationPayload(
           eligibleAt: new Date(event.occurredAt).toISOString(),
         },
       };
+    case 'round.final_stand_started':
+      return {
+        notificationType: event.type,
+        payload: {
+          ...base,
+          type: event.type,
+          finalStandStartedAt: new Date(event.occurredAt).toISOString(),
+          finalStandEndsAt: new Date(event.endsAt).toISOString(),
+          safetyEndsAt: new Date(event.safetyEndsAt).toISOString(),
+        },
+      };
     case 'round.concluded':
       return {
         notificationType: 'round.ended',
@@ -489,7 +552,22 @@ function notificationPayload(
           ...base,
           type: 'round.ended',
           endedAt: new Date(event.occurredAt).toISOString(),
-          outcome: event.winnerPlayerId === playerId ? 'winner' : 'infected',
+          outcome:
+            event.winningSide === null
+              ? 'canceled'
+              : event.winnerPlayerId === playerId
+                ? 'winner'
+                : 'infected',
+          winningSide: event.winningSide,
+          finalStandStartedAt:
+            state.finalStandStartedAt === null
+              ? null
+              : new Date(state.finalStandStartedAt).toISOString(),
+          finalStandEndsAt:
+            state.finalStandEndsAt === null ? null : new Date(state.finalStandEndsAt).toISOString(),
+          ...(state.safetyEndsAt === null
+            ? {}
+            : { safetyEndsAt: new Date(state.safetyEndsAt).toISOString() }),
         },
       };
     case 'participant.forfeited':
@@ -548,6 +626,10 @@ export class PostgresGameRuntimeRepository {
 
       const initial = createInitialRound(
         input.roundId,
+        (
+          round.safety_ends_at ??
+          new Date(round.starts_at.getTime() + GAME_RULES.maximumRoundDurationMs)
+        ).getTime(),
         eligible.map(({ id, player_id: playerId }) => ({
           participantId: id,
           playerId,
@@ -834,40 +916,69 @@ export class PostgresGameRuntimeRepository {
 
   async listPendingDeadlines(limit: number): Promise<readonly RuntimeDeadline[]> {
     validPositiveInteger(limit, 'limit');
-    const [rounds, infections, incubations] = await Promise.all([
-      this.database
-        .selectFrom('rounds')
-        .select(['id', 'starts_at'])
-        .where('status', '=', 'scheduled')
-        .orderBy('starts_at')
-        .limit(limit)
-        .execute(),
-      this.database
-        .selectFrom('infection_attempts as infection')
-        .innerJoin('rounds as round', 'round.id', 'infection.round_id')
-        .select(['infection.round_id', 'infection.reversal_deadline'])
-        .where('infection.status', '=', 'pending')
-        .where('round.status', '=', 'active')
-        .orderBy('infection.reversal_deadline')
-        .limit(limit)
-        .execute(),
-      this.database
-        .selectFrom('round_participants as participant')
-        .innerJoin('rounds as round', 'round.id', 'participant.round_id')
-        .select(['participant.round_id', 'participant.incubation_ends_at'])
-        .where('participant.state', '=', 'zombie_incubating')
-        .where('participant.incubation_ends_at', 'is not', null)
-        .where('round.status', '=', 'active')
-        .orderBy('participant.incubation_ends_at')
-        .limit(limit)
-        .$narrowType<{ incubation_ends_at: Date }>()
-        .execute(),
-    ]);
+    const [rounds, safetyDeadlines, finalStandDeadlines, infections, incubations] =
+      await Promise.all([
+        this.database
+          .selectFrom('rounds')
+          .select(['id', 'starts_at'])
+          .where('status', '=', 'scheduled')
+          .orderBy('starts_at')
+          .limit(limit)
+          .execute(),
+        this.database
+          .selectFrom('rounds')
+          .select(['id', 'safety_ends_at'])
+          .where('status', '=', 'active')
+          .where('safety_ends_at', 'is not', null)
+          .orderBy('safety_ends_at')
+          .limit(limit)
+          .$narrowType<{ safety_ends_at: Date }>()
+          .execute(),
+        this.database
+          .selectFrom('rounds')
+          .select(['id', 'final_stand_ends_at'])
+          .where('status', '=', 'active')
+          .where('final_stand_ends_at', 'is not', null)
+          .orderBy('final_stand_ends_at')
+          .limit(limit)
+          .$narrowType<{ final_stand_ends_at: Date }>()
+          .execute(),
+        this.database
+          .selectFrom('infection_attempts as infection')
+          .innerJoin('rounds as round', 'round.id', 'infection.round_id')
+          .select(['infection.round_id', 'infection.reversal_deadline'])
+          .where('infection.status', '=', 'pending')
+          .where('round.status', '=', 'active')
+          .orderBy('infection.reversal_deadline')
+          .limit(limit)
+          .execute(),
+        this.database
+          .selectFrom('round_participants as participant')
+          .innerJoin('rounds as round', 'round.id', 'participant.round_id')
+          .select(['participant.round_id', 'participant.incubation_ends_at'])
+          .where('participant.state', '=', 'zombie_incubating')
+          .where('participant.incubation_ends_at', 'is not', null)
+          .where('round.status', '=', 'active')
+          .orderBy('participant.incubation_ends_at')
+          .limit(limit)
+          .$narrowType<{ incubation_ends_at: Date }>()
+          .execute(),
+      ]);
     return [
       ...rounds.map((round) => ({
         kind: 'round-start' as const,
         roundId: round.id,
         dueAt: databaseDate(round.starts_at),
+      })),
+      ...safetyDeadlines.map((round) => ({
+        kind: 'state-transition' as const,
+        roundId: round.id,
+        dueAt: databaseDate(round.safety_ends_at),
+      })),
+      ...finalStandDeadlines.map((round) => ({
+        kind: 'state-transition' as const,
+        roundId: round.id,
+        dueAt: databaseDate(round.final_stand_ends_at),
       })),
       ...infections.map((infection) => ({
         kind: 'state-transition' as const,
@@ -931,7 +1042,19 @@ export class PostgresGameRuntimeRepository {
   ): Promise<RoundRow | null> {
     const round = await transaction
       .selectFrom('rounds')
-      .select(['id', 'status', 'ended_at', 'winner_player_id', 'event_revision'])
+      .select([
+        'id',
+        'status',
+        'starts_at',
+        'ended_at',
+        'winner_player_id',
+        'winning_side',
+        'safety_ends_at',
+        'final_stand_started_at',
+        'final_stand_ends_at',
+        'final_stand_survivor_player_id',
+        'event_revision',
+      ])
       .where('id', '=', roundId)
       .forUpdate()
       .executeTakeFirst();
@@ -940,7 +1063,15 @@ export class PostgresGameRuntimeRepository {
       : {
           ...round,
           event_revision: Number(round.event_revision),
+          starts_at: databaseDate(round.starts_at),
           ended_at: round.ended_at === null ? null : databaseDate(round.ended_at),
+          safety_ends_at: round.safety_ends_at === null ? null : databaseDate(round.safety_ends_at),
+          final_stand_started_at:
+            round.final_stand_started_at === null
+              ? null
+              : databaseDate(round.final_stand_started_at),
+          final_stand_ends_at:
+            round.final_stand_ends_at === null ? null : databaseDate(round.final_stand_ends_at),
         };
   }
 
@@ -1092,7 +1223,23 @@ export class PostgresGameRuntimeRepository {
       forfeits.map((forfeit) => [forfeit.participant_id, forfeit] as const),
     );
     const winner = participants.find(({ player_id }) => player_id === round.winner_player_id);
+    const finalStandSurvivor = participants.find(
+      ({ player_id }) => player_id === round.final_stand_survivor_player_id,
+    );
+    const conclusion = [...typedEvents]
+      .reverse()
+      .find(({ event_type: eventType }) => eventType === 'round.concluded');
+    const conclusionReasonValue = stringField(conclusion?.payload, 'reason');
+    const conclusionReason =
+      conclusionReasonValue === 'final_stand' || conclusionReasonValue === 'safety_cutoff'
+        ? conclusionReasonValue
+        : null;
     const endedAt = round.ended_at?.getTime() ?? null;
+    const safetyEndsAt =
+      round.safety_ends_at?.getTime() ??
+      (started === undefined
+        ? null
+        : started.occurred_at.getTime() + GAME_RULES.maximumRoundDurationMs);
     const lastEventAt = typedEvents.reduce<number | null>(
       (latest, event) => Math.max(latest ?? 0, event.occurred_at.getTime()),
       null,
@@ -1106,6 +1253,11 @@ export class PostgresGameRuntimeRepository {
       endedAt,
       selectionSeed,
       initialZombieParticipantId,
+      safetyEndsAt,
+      finalStandStartedAt: round.final_stand_started_at?.getTime() ?? null,
+      finalStandEndsAt: round.final_stand_ends_at?.getTime() ?? null,
+      finalStandSurvivorParticipantId: finalStandSurvivor?.id ?? null,
+      finalStandSurvivorPlayerId: round.final_stand_survivor_player_id,
       participants: participants.map((participant) => {
         const forfeit = forfeitByParticipant.get(participant.id);
         return {
@@ -1143,8 +1295,14 @@ export class PostgresGameRuntimeRepository {
       })),
       winnerParticipantId: winner?.id ?? null,
       winnerPlayerId: round.winner_player_id,
+      winningSide: round.winning_side,
+      conclusionReason,
       outcome:
-        round.status === 'completed' ? (winner === undefined ? 'no-winner' : 'winner') : null,
+        round.status === 'completed' && conclusionReason !== null
+          ? winner === undefined
+            ? 'no-winner'
+            : 'winner'
+          : null,
       revision: Number(round.event_revision),
       lastEventAt,
       appliedCommandIds: [
@@ -1169,6 +1327,13 @@ export class PostgresGameRuntimeRepository {
         status: state.status,
         ended_at: state.endedAt === null ? null : new Date(state.endedAt),
         winner_player_id: state.winnerPlayerId,
+        winning_side: state.winningSide,
+        safety_ends_at: state.safetyEndsAt === null ? null : new Date(state.safetyEndsAt),
+        final_stand_started_at:
+          state.finalStandStartedAt === null ? null : new Date(state.finalStandStartedAt),
+        final_stand_ends_at:
+          state.finalStandEndsAt === null ? null : new Date(state.finalStandEndsAt),
+        final_stand_survivor_player_id: state.finalStandSurvivorPlayerId,
         event_revision: state.revision,
       })
       .where('id', '=', state.id)
@@ -1283,7 +1448,7 @@ export class PostgresGameRuntimeRepository {
       .execute();
     const expiryBase = Math.max(state.lastEventAt ?? event.occurredAt, event.occurredAt);
     for (const recipient of recipients) {
-      const notification = notificationPayload(event, eventId, recipient.player_id);
+      const notification = notificationPayload(event, eventId, recipient.player_id, state);
       if (notification === null) continue;
       await transaction
         .insertInto('notification_outbox')

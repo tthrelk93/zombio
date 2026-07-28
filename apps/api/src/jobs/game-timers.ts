@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { GameRuntimeMutation } from '../modules/game';
+import { gameStateDeadlines } from '../modules/game/deadlines';
 
 export interface GameDeadline {
   readonly kind: 'round-start' | 'state-transition';
@@ -172,6 +173,9 @@ export class GameTimerWorker {
                 commandId: `timer:state-transition:${deadline.roundId}:${deadline.dueAt.getTime()}`,
                 now,
               });
+        for (const nextDeadline of gameStateDeadlines(mutation.state)) {
+          await this.dependencies.timers.schedule(nextDeadline);
+        }
         await this.dependencies.afterMutation?.(mutation);
       } catch (error) {
         await this.dependencies.timers.schedule(deadline);
