@@ -11,4 +11,7 @@ if (databaseUrl === undefined || databaseUrl.length === 0) {
 }
 
 const result = await migrate(databaseUrl);
-process.stdout.write(`${result.applied ? 'Applied' : 'Already applied'} ${result.migrationId}\n`);
+process.stdout.write(
+  `${result.applied ? 'Applied' : 'Already applied through'} ${result.migrationId}` +
+    `${result.appliedMigrationIds.length > 0 ? ` (${result.appliedMigrationIds.join(', ')})` : ''}\n`,
+);

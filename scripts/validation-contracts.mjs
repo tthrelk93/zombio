@@ -6,7 +6,14 @@ export const CHROME_EXECUTABLE_PATH =
 
 export const VALIDATION_CONTRACTS = {
   integration: {
-    argv: ['exec', 'vitest', 'run', '--config', 'apps/api/vitest.integration.config.ts'],
+    argv: [
+      'exec',
+      'vitest',
+      'run',
+      '--config',
+      'apps/api/vitest.integration.config.ts',
+      '--passWithNoTests=false',
+    ],
     cwd: '.',
     executable: 'pnpm',
     services: ['postgres', 'redis'],
@@ -26,6 +33,20 @@ export const VALIDATION_CONTRACTS = {
     argv: ['--filter', '@zombio/load', 'exec', 'tsx', 'src/service-cli.ts', 'benchmark'],
     cwd: '.',
     executable: 'pnpm',
+  },
+  'office-pilot-integration': {
+    argv: [
+      'exec',
+      'vitest',
+      'run',
+      '--config',
+      'apps/api/vitest.integration.config.ts',
+      'apps/api/test/integration/office-pilot',
+      '--passWithNoTests=false',
+    ],
+    cwd: '.',
+    executable: 'pnpm',
+    services: ['postgres', 'redis'],
   },
 };
 

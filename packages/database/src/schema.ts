@@ -6,6 +6,7 @@ import type {
   ParticipantState,
   Platform,
   RoundStatus,
+  WinningSide,
 } from '@zombio/contracts';
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
@@ -17,6 +18,9 @@ type AbuseReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
 type AuditOutcome = 'accepted' | 'rejected' | 'failed';
 type ConsentKind = 'terms' | 'privacy' | 'location_processing';
 type ForfeitReason = 'player_request' | 'safety' | 'connectivity';
+type DeletionRequestSource = 'authenticated' | 'public_verified';
+type MaintenanceOutcome = 'running' | 'completed' | 'failed';
+type PasskeyChallengePurpose = 'registration' | 'authentication';
 
 export interface AccountsTable {
   id: Generated<string>;
@@ -95,6 +99,11 @@ export interface RoundsTable {
   starts_at: Timestamp;
   ended_at: Timestamp | null;
   winner_player_id: string | null;
+  winning_side: WinningSide | null;
+  safety_ends_at: Timestamp | null;
+  final_stand_started_at: Timestamp | null;
+  final_stand_ends_at: Timestamp | null;
+  final_stand_survivor_player_id: string | null;
   event_revision: Generated<number>;
   created_at: Generated<ImmutableTimestamp>;
   updated_at: Generated<Timestamp>;
@@ -246,6 +255,82 @@ export interface AccountDeletionRequestsTable {
   effective_at: ImmutableTimestamp;
   canceled_at: Timestamp | null;
   completed_at: Timestamp | null;
+  source: Generated<DeletionRequestSource>;
+  attempt_count: Generated<number>;
+  last_attempt_at: Timestamp | null;
+  completion_counts: Generated<Json>;
+}
+
+export interface GeneralRoundInvitationsTable {
+  id: Generated<string>;
+  round_id: string;
+  code_hash: Uint8Array;
+  maximum_uses: number;
+  use_count: Generated<number>;
+  expires_at: Timestamp;
+  revoked_at: Timestamp | null;
+  revoked_reason: string | null;
+  created_by_account_id: string;
+  idempotency_key: string;
+  created_at: Generated<ImmutableTimestamp>;
+}
+
+export interface GeneralRoundInvitationUsesTable {
+  invitation_id: string;
+  player_id: string;
+  used_at: Generated<ImmutableTimestamp>;
+}
+
+export interface AdminPasskeysTable {
+  id: Generated<string>;
+  account_id: string;
+  credential_id: Uint8Array;
+  public_key: Uint8Array;
+  signature_counter: Generated<number>;
+  transports: Generated<string[]>;
+  device_type: string;
+  backed_up: boolean;
+  name: string;
+  created_at: Generated<ImmutableTimestamp>;
+  last_used_at: Timestamp | null;
+  revoked_at: Timestamp | null;
+}
+
+export interface AdminPasskeyChallengesTable {
+  id: Generated<string>;
+  account_id: string;
+  challenge_hash: Uint8Array;
+  purpose: PasskeyChallengePurpose;
+  expires_at: Timestamp;
+  used_at: Timestamp | null;
+  created_at: Generated<ImmutableTimestamp>;
+}
+
+export interface AdminBootstrapSecretsTable {
+  id: Generated<string>;
+  secret_hash: Uint8Array;
+  expires_at: Timestamp;
+  used_at: Timestamp | null;
+  created_at: Generated<ImmutableTimestamp>;
+}
+
+export interface AccountDeletionVerificationTokensTable {
+  id: Generated<string>;
+  account_id: string;
+  token_hash: Uint8Array;
+  expires_at: Timestamp;
+  used_at: Timestamp | null;
+  created_at: Generated<ImmutableTimestamp>;
+}
+
+export interface MaintenanceRunsTable {
+  id: Generated<string>;
+  command: string;
+  outcome: Generated<MaintenanceOutcome>;
+  started_at: Generated<ImmutableTimestamp>;
+  completed_at: Timestamp | null;
+  affected_counts: Generated<Json>;
+  failure_code: string | null;
 }
 
 export interface SchemaMigrationsTable {
@@ -258,6 +343,10 @@ export interface Database {
   account_consents: AccountConsentsTable;
   adult_eligibility_decisions: AdultEligibilityDecisionsTable;
   account_deletion_requests: AccountDeletionRequestsTable;
+  account_deletion_verification_tokens: AccountDeletionVerificationTokensTable;
+  admin_bootstrap_secrets: AdminBootstrapSecretsTable;
+  admin_passkey_challenges: AdminPasskeyChallengesTable;
+  admin_passkeys: AdminPasskeysTable;
   abuse_reports: AbuseReportsTable;
   auth_sessions: AuthSessionsTable;
   consent_withdrawals: ConsentWithdrawalsTable;
@@ -265,6 +354,9 @@ export interface Database {
   player_pair_blocks: PlayerPairBlocksTable;
   devices: DevicesTable;
   idempotency_records: IdempotencyRecordsTable;
+  general_round_invitation_uses: GeneralRoundInvitationUsesTable;
+  general_round_invitations: GeneralRoundInvitationsTable;
+  maintenance_runs: MaintenanceRunsTable;
   rounds: RoundsTable;
   round_participants: RoundParticipantsTable;
   round_forfeits: RoundForfeitsTable;

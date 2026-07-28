@@ -1,0 +1,16 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": "../../..",
+    "lib": ["ES2022", "DOM"],
+    "noEmit": true,
+    "paths": {
+      "@zombio/contracts": ["packages/contracts/src/index.ts"],
+      "@zombio/database": ["packages/database/src/index.ts"],
+      "@zombio/test-support": ["packages/test-support/src/index.ts"],
+      "@zombio/test-support/*": ["packages/test-support/src/*"]
+    },
+    "types": ["node", "vitest/globals"]
+  },
+  "include": ["**/*.ts"]
+}
