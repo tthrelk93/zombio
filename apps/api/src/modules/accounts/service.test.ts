@@ -78,11 +78,12 @@ describe('AccountService', () => {
     await service.createAccount(
       {
         adultEligibilityToken,
-        consent: {
-          locationProcessingAcceptedAt: '2025-12-31T23:59:00.000Z',
+        legalAcceptance: {
+          acceptedAt: '2025-12-31T23:58:00.000Z',
           privacyVersion: 'privacy-v1',
           termsVersion: 'terms-v1',
         },
+        locationConsent: { acceptedAt: '2025-12-31T23:59:00.000Z' },
         displayName: ' Morgan ',
         email: 'Morgan@Example.COM',
         password: 'correct horse battery staple',
@@ -128,11 +129,12 @@ describe('AccountService', () => {
       service.createAccount(
         {
           adultEligibilityToken: 'adult-eligibility-token-0002',
-          consent: {
-            locationProcessingAcceptedAt: '2025-12-31T23:59:00.000Z',
+          legalAcceptance: {
+            acceptedAt: '2025-12-31T23:58:00.000Z',
             privacyVersion: 'privacy-v1',
             termsVersion: 'terms-v1',
           },
+          locationConsent: null,
           displayName: 'Morgan',
           email: 'morgan@example.com',
           password: 'correct horse battery staple',

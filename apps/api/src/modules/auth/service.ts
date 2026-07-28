@@ -239,3 +239,10 @@ export class AuthService {
     };
   }
 }
+
+export function createAuthService(
+  dependencies: ConstructorParameters<typeof AuthService>[0],
+  options: AuthServiceOptions,
+): AuthService {
+  return new AuthService(dependencies, options);
+}

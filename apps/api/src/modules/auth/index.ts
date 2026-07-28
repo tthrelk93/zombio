@@ -2,7 +2,9 @@ export { ApiModuleError } from './errors';
 export { registerAuthRoutes } from './routes';
 export {
   AuthService,
+  createAuthService,
   type AuthCredential,
+  type AuthServiceOptions,
   type AuthStore,
   type ConsentRequirement,
   type RefreshRotationResult,
