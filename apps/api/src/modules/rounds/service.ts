@@ -40,6 +40,14 @@ export interface RoundListView {
   readonly rounds: RoundSummaryView[];
 }
 
+export interface RoundRosterView {
+  readonly roundId: string;
+  readonly members: {
+    readonly displayName: string;
+    readonly playerId: string;
+  }[];
+}
+
 export type JoinRoundStoreResult =
   | { readonly kind: 'joined'; readonly participant: ParticipantView }
   | {
@@ -93,9 +101,11 @@ export interface RoundStore {
   listRounds(input: {
     readonly cursor?: string;
     readonly limit: number;
+    readonly playerId: string;
     readonly status?: RoundStatus;
   }): Promise<RoundListView>;
   getRoundState(roundId: string, playerId: string): Promise<RoundStateView | null>;
+  getRoundRoster?(roundId: string, playerId: string): Promise<RoundRosterView | null>;
   joinRound(input: {
     readonly accountId: string;
     readonly consent: ConsentRequirement;
@@ -160,12 +170,15 @@ export class RoundService {
     this.consent = options.consent;
   }
 
-  listRounds(input: {
-    readonly cursor?: string;
-    readonly limit: number;
-    readonly status?: RoundStatus;
-  }): Promise<RoundListView> {
-    return this.store.listRounds(input);
+  listRounds(
+    principal: SessionPrincipal,
+    input: {
+      readonly cursor?: string;
+      readonly limit: number;
+      readonly status?: RoundStatus;
+    },
+  ): Promise<RoundListView> {
+    return this.store.listRounds({ ...input, playerId: principal.playerId });
   }
 
   async getRound(roundId: string, principal: SessionPrincipal): Promise<RoundStateView> {
@@ -174,6 +187,17 @@ export class RoundService {
       throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The round was not found', 404);
     }
     return state;
+  }
+
+  async getRoundRoster(roundId: string, principal: SessionPrincipal): Promise<RoundRosterView> {
+    if (this.store.getRoundRoster === undefined) {
+      throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The round roster was not found', 404);
+    }
+    const roster = await this.store.getRoundRoster(roundId, principal.playerId);
+    if (roster === null) {
+      throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The round roster was not found', 404);
+    }
+    return roster;
   }
 
   async joinRound(
@@ -321,6 +345,13 @@ export class RoundService {
       roundId,
     });
   }
+}
+
+export function createRoundService(
+  dependencies: ConstructorParameters<typeof RoundService>[0],
+  options: RoundServiceOptions,
+): RoundService {
+  return new RoundService(dependencies, options);
 }
 
 export interface RoundJoinAccessSnapshot {

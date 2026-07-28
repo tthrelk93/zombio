@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import type {
   AddSimulatedParticipantInput,
   AdminApiClient,
-  CreateInviteInput,
   MoveSimulatedParticipantInput,
 } from './api';
 import {
@@ -12,9 +11,9 @@ import {
   type AdminRound,
   type AdminSession,
   type AuditEvent,
+  type GeneralInvite,
   type Incident,
   type RedactedRoundEvent,
-  type RoundInvite,
   type SimulationState,
 } from './domain';
 
@@ -39,7 +38,98 @@ export function App({ api }: AppProps) {
     return <SignIn api={api} onAuthenticated={setSession} />;
   }
 
+  if (session.elevation === undefined) {
+    return <ElevationGate api={api} session={session} onElevated={setSession} />;
+  }
+
   return <OperationsWorkspace api={api} session={session} onSignedOut={() => setSession(null)} />;
+}
+
+function ElevationGate({
+  api,
+  session,
+  onElevated,
+}: {
+  readonly api: AdminApiClient;
+  readonly onElevated: (session: AdminSession) => void;
+  readonly session: AdminSession;
+}) {
+  const [bootstrapSecret, setBootstrapSecret] = useState('');
+  const [passkeyName, setPasskeyName] = useState('Operations passkey');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function elevate() {
+    setBusy(true);
+    setError(null);
+    try {
+      onElevated(await api.elevate(session));
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function bootstrap(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.registerInitialPasskey(session, passkeyName, bootstrapSecret);
+      setBootstrapSecret('');
+      onElevated(await api.elevate(session));
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="sign-in-shell">
+      <section className="sign-in-panel" aria-labelledby="elevation-title">
+        <p className="eyebrow">Privileged access</p>
+        <h1 id="elevation-title">Verify your passkey</h1>
+        <p className="lede">
+          Password sign-in created an ordinary session. Round controls require a separate 15-minute
+          passkey elevation.
+        </p>
+        {error === null ? null : <ErrorNotice message={error} />}
+        <button
+          className="primary-button"
+          type="button"
+          disabled={busy}
+          onClick={() => void elevate()}
+        >
+          Verify passkey
+        </button>
+      </section>
+      <section className="boundary-panel" aria-labelledby="bootstrap-title">
+        <h2 id="bootstrap-title">First passkey only</h2>
+        <form className="stacked-form" onSubmit={(event) => void bootstrap(event)}>
+          <Field label="Passkey name" htmlFor="passkey-name">
+            <input
+              id="passkey-name"
+              value={passkeyName}
+              onChange={(event) => setPasskeyName(event.target.value)}
+            />
+          </Field>
+          <Field label="Single-use bootstrap secret" htmlFor="bootstrap-secret">
+            <input
+              id="bootstrap-secret"
+              type="password"
+              value={bootstrapSecret}
+              onChange={(event) => setBootstrapSecret(event.target.value)}
+            />
+          </Field>
+          <button type="submit" disabled={busy || bootstrapSecret.length === 0}>
+            Register passkey
+          </button>
+        </form>
+      </section>
+    </main>
+  );
 }
 
 interface SignInProps {
@@ -410,8 +500,7 @@ function InvitesPage({
   onError,
   onNotice,
 }: InvitesPageProps) {
-  const [invites, setInvites] = useState<readonly RoundInvite[]>([]);
-  const [label, setLabel] = useState('QA group');
+  const [invites, setInvites] = useState<readonly GeneralInvite[]>([]);
   const [expiresAt, setExpiresAt] = useState('');
   const [maxUses, setMaxUses] = useState('');
   const [revocationReason, setRevocationReason] = useState('');
@@ -423,7 +512,7 @@ function InvitesPage({
       return;
     }
     try {
-      setInvites(await api.listInvites(session, selectedRound.id));
+      setInvites(await api.listGeneralInvites(session, selectedRound.id));
     } catch (caught) {
       onError(errorMessage(caught));
     }
@@ -438,14 +527,14 @@ function InvitesPage({
     if (selectedRound === null) return;
     setBusy(true);
     onError(null);
-    const input: CreateInviteInput = {
-      label,
+    const input = {
       expiresAt: new Date(expiresAt).toISOString(),
-      maxUses: maxUses === '' ? null : Number(maxUses),
+      idempotencyKey: crypto.randomUUID(),
+      maximumUses: maxUses === '' ? 1 : Number(maxUses),
     };
     try {
-      await api.createInvite(session, selectedRound.id, input);
-      onNotice('Invite created.');
+      const created = await api.createGeneralInvite(session, selectedRound.id, input);
+      onNotice(`Invite created. Copy this URL now: ${created.shareUrl}`);
       await loadInvites();
     } catch (caught) {
       onError(errorMessage(caught));
@@ -459,7 +548,7 @@ function InvitesPage({
     setBusy(true);
     onError(null);
     try {
-      await api.revokeInvite(session, selectedRound.id, inviteId, revocationReason);
+      await api.revokeGeneralInvite(session, selectedRound.id, inviteId, revocationReason);
       onNotice('Invite revoked and audit reason recorded.');
       setRevocationReason('');
       await loadInvites();
@@ -498,10 +587,9 @@ function InvitesPage({
                 {invites.map((invite) => (
                   <li key={invite.id}>
                     <div>
-                      <strong>{invite.label}</strong>
-                      <code>{invite.code}</code>
+                      <strong>General invitation</strong>
                       <small>
-                        {invite.uses}/{invite.maxUses ?? '∞'} uses · expires{' '}
+                        {invite.useCount}/{invite.maximumUses} uses · expires{' '}
                         {formatTimestamp(invite.expiresAt)}
                       </small>
                     </div>
@@ -536,15 +624,6 @@ function InvitesPage({
               <h2 id="create-invite-heading">Create invite</h2>
             </div>
             <form className="stacked-form" onSubmit={(event) => void create(event)}>
-              <Field label="Operator label" htmlFor="invite-label">
-                <input
-                  id="invite-label"
-                  required
-                  maxLength={100}
-                  value={label}
-                  onChange={(event) => setLabel(event.target.value)}
-                />
-              </Field>
               <Field label="Expires" htmlFor="invite-expiry">
                 <input
                   id="invite-expiry"
@@ -554,11 +633,12 @@ function InvitesPage({
                   onChange={(event) => setExpiresAt(event.target.value)}
                 />
               </Field>
-              <Field label="Maximum uses (optional)" htmlFor="invite-max-uses">
+              <Field label="Maximum uses" htmlFor="invite-max-uses">
                 <input
                   id="invite-max-uses"
                   type="number"
                   min="1"
+                  max="25"
                   step="1"
                   value={maxUses}
                   onChange={(event) => setMaxUses(event.target.value)}

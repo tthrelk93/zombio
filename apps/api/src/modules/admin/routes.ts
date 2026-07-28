@@ -1,32 +1,41 @@
+import {
+  AdminCancelRoundRequestSchema,
+  AdminCreateRoundRequestSchema,
+  AdminInvitePathParamsSchema,
+  AdminListQuerySchema,
+  AdminPlayerPathParamsSchema,
+  AdminRoundPathParamsSchema,
+  CreateGeneralInviteRequestSchema,
+  ModerationActionRequestSchema,
+  RevokeGeneralInviteRequestSchema,
+} from '@zombio/contracts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { ApiModuleError } from '../auth/errors';
 import { bearerToken, sendApiModuleError } from '../auth/http';
-import type { AuthenticatedSessionPrincipal } from './types';
+import type { ElevationTokenVerifier } from '../passkeys/types';
 import type { AdminService } from './service';
+import type { AuthenticatedSessionPrincipal } from './types';
 
-const UuidSchema = z.string().uuid();
-const TimestampSchema = z.string().datetime({ offset: true });
-const ListQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) });
-const RoundParamsSchema = z.object({ roundId: UuidSchema });
-const InviteParamsSchema = RoundParamsSchema.extend({ inviteId: UuidSchema });
-const PlayerParamsSchema = z.object({ playerId: UuidSchema });
-const RoundPlayerParamsSchema = RoundParamsSchema.extend({ playerId: UuidSchema });
-const RedactedEventQuerySchema = ListQuerySchema.extend({ view: z.literal('redacted') });
-const CreateInviteSchema = z.object({
-  expiresAt: TimestampSchema,
-  label: z.string().trim().min(1).max(100),
-  maxUses: z.number().int().positive().nullable(),
+const ListQuerySchema = AdminListQuerySchema;
+const RoundPlayerParamsSchema = AdminRoundPathParamsSchema.extend({ playerId: z.string().uuid() });
+const RedactedEventQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  view: z.literal('redacted'),
 });
-const ReasonSchema = z.object({ reason: z.string().trim().min(1).max(1_000) });
-const ModerationSchema = ReasonSchema.extend({
-  action: z.enum(['suspend', 'reinstate', 'dismiss_report']),
-  reportId: UuidSchema.optional(),
+const LegacyModerationSchema = ModerationActionRequestSchema.extend({
+  reportId: z.string().uuid().optional(),
 });
 
 export interface AdminAccessTokenAuthenticator {
   authenticateAccessToken(token: string): Promise<AuthenticatedSessionPrincipal>;
+}
+
+export interface AdminRouteDependencies {
+  readonly admin: AdminService;
+  readonly auth: AdminAccessTokenAuthenticator;
+  readonly elevation?: ElevationTokenVerifier;
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -44,9 +53,22 @@ async function principal(
   return auth.authenticateAccessToken(bearerToken(request));
 }
 
+async function elevatedPrincipal(
+  request: FastifyRequest,
+  dependencies: AdminRouteDependencies,
+): Promise<AuthenticatedSessionPrincipal> {
+  const authenticated = await principal(request, dependencies.auth);
+  const token = request.headers['x-admin-elevation'];
+  if (dependencies.elevation === undefined || typeof token !== 'string' || token.length === 0) {
+    throw new ApiModuleError('AUTH_REQUIRED', 'A current passkey elevation is required', 403);
+  }
+  await dependencies.elevation.verify(token, authenticated);
+  return authenticated;
+}
+
 export async function registerAdminRoutes(
   server: FastifyInstance,
-  dependencies: { readonly admin: AdminService; readonly auth: AdminAccessTokenAuthenticator },
+  dependencies: AdminRouteDependencies,
 ): Promise<void> {
   server.get('/api/v1/admin/session', async (request, reply) => {
     try {
@@ -56,40 +78,68 @@ export async function registerAdminRoutes(
     }
   });
 
-  server.get('/api/v1/admin/rounds', async (request, reply) => {
+  server.post('/api/v1/admin/rounds', async (request, reply) => {
     try {
-      const query = parse(ListQuerySchema, request.query);
-      return {
-        rounds: await dependencies.admin.listRounds(
-          await principal(request, dependencies.auth),
-          query.limit,
-        ),
-      };
+      const input = parse(AdminCreateRoundRequestSchema, request.body);
+      const receipt = await dependencies.admin.createRound(
+        await elevatedPrincipal(request, dependencies),
+        input,
+        request.id,
+      );
+      return reply.status(201).send(receipt);
     } catch (error) {
       return sendApiModuleError(error, reply, request.id);
     }
   });
 
-  server.get('/api/v1/admin/rounds/:roundId/invites', async (request, reply) => {
+  server.post('/api/v1/admin/rounds/:roundId/cancellation', async (request, reply) => {
     try {
-      const { roundId } = parse(RoundParamsSchema, request.params);
-      return {
-        invites: await dependencies.admin.listInvites(
-          await principal(request, dependencies.auth),
-          roundId,
-        ),
-      };
+      const { roundId } = parse(AdminRoundPathParamsSchema, request.params);
+      const { reason } = parse(AdminCancelRoundRequestSchema, request.body);
+      return await dependencies.admin.cancelRound(
+        await elevatedPrincipal(request, dependencies),
+        roundId,
+        reason,
+        request.id,
+      );
     } catch (error) {
       return sendApiModuleError(error, reply, request.id);
     }
   });
 
-  server.post('/api/v1/admin/rounds/:roundId/invites', async (request, reply) => {
+  server.post('/api/v1/admin/rounds/:roundId/emergency-stop', async (request, reply) => {
     try {
-      const { roundId } = parse(RoundParamsSchema, request.params);
-      const input = parse(CreateInviteSchema, request.body);
-      const invite = await dependencies.admin.createInvite(
-        await principal(request, dependencies.auth),
+      const { roundId } = parse(AdminRoundPathParamsSchema, request.params);
+      const { reason } = parse(AdminCancelRoundRequestSchema, request.body);
+      return await dependencies.admin.emergencyStopRound(
+        await elevatedPrincipal(request, dependencies),
+        roundId,
+        reason,
+        request.id,
+      );
+    } catch (error) {
+      return sendApiModuleError(error, reply, request.id);
+    }
+  });
+
+  server.get('/api/v1/admin/rounds/:roundId/readiness', async (request, reply) => {
+    try {
+      const { roundId } = parse(AdminRoundPathParamsSchema, request.params);
+      return await dependencies.admin.getRoundReadiness(
+        await elevatedPrincipal(request, dependencies),
+        roundId,
+      );
+    } catch (error) {
+      return sendApiModuleError(error, reply, request.id);
+    }
+  });
+
+  server.post('/api/v1/admin/rounds/:roundId/general-invites', async (request, reply) => {
+    try {
+      const { roundId } = parse(AdminRoundPathParamsSchema, request.params);
+      const input = parse(CreateGeneralInviteRequestSchema, request.body);
+      const invite = await dependencies.admin.createGeneralInvite(
+        await elevatedPrincipal(request, dependencies),
         roundId,
         input,
         request.id,
@@ -100,14 +150,26 @@ export async function registerAdminRoutes(
     }
   });
 
+  server.get('/api/v1/admin/rounds/:roundId/general-invites', async (request, reply) => {
+    try {
+      const { roundId } = parse(AdminRoundPathParamsSchema, request.params);
+      return await dependencies.admin.listGeneralInvites(
+        await elevatedPrincipal(request, dependencies),
+        roundId,
+      );
+    } catch (error) {
+      return sendApiModuleError(error, reply, request.id);
+    }
+  });
+
   server.post(
-    '/api/v1/admin/rounds/:roundId/invites/:inviteId/revocation',
+    '/api/v1/admin/rounds/:roundId/general-invites/:inviteId/revocation',
     async (request, reply) => {
       try {
-        const { inviteId, roundId } = parse(InviteParamsSchema, request.params);
-        const { reason } = parse(ReasonSchema, request.body);
-        return await dependencies.admin.revokeInvite(
-          await principal(request, dependencies.auth),
+        const { inviteId, roundId } = parse(AdminInvitePathParamsSchema, request.params);
+        const { reason } = parse(RevokeGeneralInviteRequestSchema, request.body);
+        return await dependencies.admin.revokeGeneralInvite(
+          await elevatedPrincipal(request, dependencies),
           roundId,
           inviteId,
           reason,
@@ -119,12 +181,51 @@ export async function registerAdminRoutes(
     },
   );
 
+  server.get('/api/v1/admin/rounds', async (request, reply) => {
+    try {
+      const query = parse(ListQuerySchema, request.query);
+      return await dependencies.admin.listRounds(await elevatedPrincipal(request, dependencies), {
+        limit: query.limit,
+        ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+        ...(query.status === undefined ? {} : { status: query.status }),
+      });
+    } catch (error) {
+      return sendApiModuleError(error, reply, request.id);
+    }
+  });
+
+  server.get('/api/v1/admin/rounds/:roundId', async (request, reply) => {
+    try {
+      const { roundId } = parse(AdminRoundPathParamsSchema, request.params);
+      return await dependencies.admin.getRound(
+        await elevatedPrincipal(request, dependencies),
+        roundId,
+      );
+    } catch (error) {
+      return sendApiModuleError(error, reply, request.id);
+    }
+  });
+
+  server.get('/api/v1/admin/players', async (request, reply) => {
+    try {
+      const query = parse(ListQuerySchema, request.query);
+      return await dependencies.admin.listPlayers(await elevatedPrincipal(request, dependencies), {
+        limit: query.limit,
+        ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+        ...(query.status === undefined ? {} : { status: query.status }),
+      });
+    } catch (error) {
+      return sendApiModuleError(error, reply, request.id);
+    }
+  });
+
   server.get('/api/v1/admin/abuse-reports', async (request, reply) => {
     try {
       const query = parse(ListQuerySchema, request.query);
       return {
+        page: { nextCursor: null },
         reports: await dependencies.admin.listIncidents(
-          await principal(request, dependencies.auth),
+          await elevatedPrincipal(request, dependencies),
           query.limit,
         ),
       };
@@ -135,10 +236,10 @@ export async function registerAdminRoutes(
 
   server.post('/api/v1/admin/players/:playerId/moderation-actions', async (request, reply) => {
     try {
-      const { playerId } = parse(PlayerParamsSchema, request.params);
-      const input = parse(ModerationSchema, request.body);
+      const { playerId } = parse(AdminPlayerPathParamsSchema, request.params);
+      const input = parse(LegacyModerationSchema, request.body);
       const receipt = await dependencies.admin.moderatePlayer(
-        await principal(request, dependencies.auth),
+        await elevatedPrincipal(request, dependencies),
         playerId,
         {
           action: input.action,
@@ -158,9 +259,9 @@ export async function registerAdminRoutes(
     async (request, reply) => {
       try {
         const { playerId, roundId } = parse(RoundPlayerParamsSchema, request.params);
-        const { reason } = parse(ReasonSchema, request.body);
+        const { reason } = parse(AdminCancelRoundRequestSchema, request.body);
         await dependencies.admin.forfeitPlayer(
-          await principal(request, dependencies.auth),
+          await elevatedPrincipal(request, dependencies),
           roundId,
           playerId,
           reason,
@@ -175,11 +276,11 @@ export async function registerAdminRoutes(
 
   server.get('/api/v1/admin/rounds/:roundId/events', async (request, reply) => {
     try {
-      const { roundId } = parse(RoundParamsSchema, request.params);
+      const { roundId } = parse(AdminRoundPathParamsSchema, request.params);
       const query = parse(RedactedEventQuerySchema, request.query);
       return {
         events: await dependencies.admin.listRedactedEvents(
-          await principal(request, dependencies.auth),
+          await elevatedPrincipal(request, dependencies),
           roundId,
           query.limit,
         ),
@@ -194,9 +295,10 @@ export async function registerAdminRoutes(
       const query = parse(ListQuerySchema, request.query);
       return {
         events: await dependencies.admin.listAuditEvents(
-          await principal(request, dependencies.auth),
+          await elevatedPrincipal(request, dependencies),
           query.limit,
         ),
+        page: { nextCursor: null },
       };
     } catch (error) {
       return sendApiModuleError(error, reply, request.id);
