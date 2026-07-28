@@ -1,0 +1,28 @@
+{
+  "adminOrigin": "https://admin.zombio.example",
+  "apiOrigin": "https://api.zombio.example",
+  "apiRunsMigrations": false,
+  "automaticDeployment": false,
+  "database": {
+    "paid": true,
+    "pointInTimeRecovery": true,
+    "role": "durable"
+  },
+  "publicOrigin": "https://www.zombio.example",
+  "redis": [
+    {
+      "appendOnly": false,
+      "persistentDisk": false,
+      "role": "location",
+      "snapshotSchedule": ""
+    },
+    {
+      "appendOnly": false,
+      "persistentDisk": false,
+      "role": "runtime",
+      "snapshotSchedule": ""
+    }
+  ],
+  "region": "oregon",
+  "restrictedDatabaseRoles": ["zombio_app", "zombio_deletion_worker", "zombio_audit_retention"]
+}
