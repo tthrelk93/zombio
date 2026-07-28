@@ -10,6 +10,7 @@ import {
   RoundListQuerySchema,
   RoundListSchema,
   RoundPathParamsSchema,
+  RoundRosterSchema,
   RoundStateSchema,
 } from '@zombio/contracts';
 import type { FastifyInstance } from 'fastify';
@@ -35,12 +36,30 @@ export async function registerRoundRoutes(
     },
     async (request, reply) => {
       try {
-        await dependencies.auth.authenticateAccessToken(bearerToken(request));
-        return await dependencies.rounds.listRounds({
+        const principal = await dependencies.auth.authenticateAccessToken(bearerToken(request));
+        return await dependencies.rounds.listRounds(principal, {
           limit: request.query.limit,
           ...(request.query.cursor === undefined ? {} : { cursor: request.query.cursor }),
           ...(request.query.status === undefined ? {} : { status: request.query.status }),
         });
+      } catch (error) {
+        return sendApiModuleError(error, reply, request.id);
+      }
+    },
+  );
+
+  app.get(
+    REST_ROUTES.getRoundRoster.path,
+    {
+      schema: {
+        params: RoundPathParamsSchema,
+        response: { 200: RoundRosterSchema, 401: ApiErrorSchema, 404: ApiErrorSchema },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const principal = await dependencies.auth.authenticateAccessToken(bearerToken(request));
+        return await dependencies.rounds.getRoundRoster(request.params.roundId, principal);
       } catch (error) {
         return sendApiModuleError(error, reply, request.id);
       }

@@ -9,6 +9,7 @@ import type {
   ModerationReceipt,
   RedactedAuditEventView,
   RedactedRoundEventView,
+  RoundOperationsStore,
   RoundInviteView,
 } from './types';
 
@@ -43,6 +44,8 @@ export class AdminService {
       readonly access: AdministratorAccess;
       readonly clock: Clock;
       readonly store: AdminStore;
+      readonly operations?: RoundOperationsStore;
+      readonly generalInviteBaseUrl?: string;
       readonly locationStops?: {
         readonly deletePlayer: (playerId: string) => Promise<void>;
         readonly deleteRound: (roundId: string, playerId: string) => Promise<void>;
@@ -56,11 +59,170 @@ export class AdminService {
 
   async listRounds(
     principal: AuthenticatedSessionPrincipal,
-    limit: number,
-  ): Promise<readonly AdminRoundView[]> {
+    input: { readonly cursor?: string; readonly limit: number; readonly status?: string },
+  ): Promise<{
+    readonly page: { readonly nextCursor: string | null };
+    readonly rounds: readonly AdminRoundView[];
+  }> {
     await this.dependencies.access.authorize(principal, 'rounds.list');
-    const rounds = await this.dependencies.store.listAdminRounds(limit);
-    return rounds.map((round) => ({ ...round, environment: this.dependencies.store.environment }));
+    if (this.dependencies.operations !== undefined) {
+      const result = await this.dependencies.operations.listRounds(input);
+      return {
+        page: result.page,
+        rounds: result.rounds.map((round) => ({
+          ...round,
+          environment: this.dependencies.store.environment,
+          simulatedParticipantCount: 0,
+        })),
+      };
+    }
+    const rounds = await this.dependencies.store.listAdminRounds(input.limit);
+    return {
+      page: { nextCursor: null },
+      rounds: rounds.map((round) => ({
+        ...round,
+        environment: this.dependencies.store.environment,
+      })),
+    };
+  }
+
+  async getRound(principal: AuthenticatedSessionPrincipal, roundId: string) {
+    await this.dependencies.access.authorize(principal, 'rounds.read');
+    const round = await this.requireOperations().getRound(roundId);
+    return round ?? resourceNotFound('The round was not found');
+  }
+
+  async createRound(
+    principal: AuthenticatedSessionPrincipal,
+    input: { readonly name: string; readonly safetyEndsAt: string; readonly startsAt: string },
+    requestId: string,
+  ) {
+    const administrator = await this.dependencies.access.authorize(principal, 'rounds.create');
+    return this.requireOperations().createRound({
+      administratorAccountId: administrator.accountId,
+      name: input.name.trim(),
+      now: this.dependencies.clock.now(),
+      requestId,
+      safetyEndsAt: new Date(input.safetyEndsAt),
+      startsAt: new Date(input.startsAt),
+    });
+  }
+
+  cancelRound(
+    principal: AuthenticatedSessionPrincipal,
+    roundId: string,
+    reason: string,
+    requestId: string,
+  ) {
+    return this.cancelUsingAuthoritativePath(
+      principal,
+      roundId,
+      reason,
+      requestId,
+      'rounds.cancel',
+    );
+  }
+
+  emergencyStopRound(
+    principal: AuthenticatedSessionPrincipal,
+    roundId: string,
+    reason: string,
+    requestId: string,
+  ) {
+    return this.cancelUsingAuthoritativePath(
+      principal,
+      roundId,
+      reason,
+      requestId,
+      'rounds.emergency-stop',
+    );
+  }
+
+  async getRoundReadiness(principal: AuthenticatedSessionPrincipal, roundId: string) {
+    await this.dependencies.access.authorize(principal, 'rounds.readiness');
+    const readiness = await this.requireOperations().getRoundReadiness(roundId);
+    return readiness ?? resourceNotFound('The round was not found');
+  }
+
+  async createGeneralInvite(
+    principal: AuthenticatedSessionPrincipal,
+    roundId: string,
+    input: {
+      readonly expiresAt: string;
+      readonly idempotencyKey: string;
+      readonly maximumUses: number;
+    },
+    requestId: string,
+  ) {
+    const administrator = await this.dependencies.access.authorize(
+      principal,
+      'general-invites.create',
+    );
+    const expiresAt = new Date(input.expiresAt);
+    const now = this.dependencies.clock.now();
+    if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= now.getTime()) {
+      throw new ApiModuleError('VALIDATION_FAILED', 'Invite expiry must be in the future', 400);
+    }
+    const result = await this.requireOperations().createGeneralInvite({
+      administratorAccountId: administrator.accountId,
+      expiresAt,
+      idempotencyKey: input.idempotencyKey,
+      maximumUses: input.maximumUses,
+      now,
+      requestId,
+      roundId,
+    });
+    if (result.kind === 'not-found') resourceNotFound('The round was not found');
+    if (result.kind === 'not-scheduled') {
+      throw new ApiModuleError('ROUND_NOT_JOINABLE', 'Invites require a scheduled round', 409);
+    }
+    if (result.kind === 'already-created') {
+      throw new ApiModuleError(
+        'IDEMPOTENCY_CONFLICT',
+        'The invite code was already disclosed for this idempotency key',
+        409,
+      );
+    }
+    if (result.kind !== 'created') {
+      throw new ApiModuleError('INTERNAL_ERROR', 'Invite creation returned an invalid result', 500);
+    }
+    const baseUrl = this.dependencies.generalInviteBaseUrl ?? 'https://zombio.invalid/join';
+    return { ...result.invite, shareUrl: `${baseUrl}#${result.invite.code}` };
+  }
+
+  async listGeneralInvites(principal: AuthenticatedSessionPrincipal, roundId: string) {
+    await this.dependencies.access.authorize(principal, 'general-invites.list');
+    return { invites: await this.requireOperations().listGeneralInvites(roundId) };
+  }
+
+  async revokeGeneralInvite(
+    principal: AuthenticatedSessionPrincipal,
+    roundId: string,
+    inviteId: string,
+    reason: string,
+    requestId: string,
+  ) {
+    const administrator = await this.dependencies.access.authorize(
+      principal,
+      'general-invites.revoke',
+    );
+    const invite = await this.requireOperations().revokeGeneralInvite({
+      administratorAccountId: administrator.accountId,
+      inviteId,
+      now: this.dependencies.clock.now(),
+      reason: auditReason(reason),
+      requestId,
+      roundId,
+    });
+    return invite ?? resourceNotFound('The general invitation was not found');
+  }
+
+  async listPlayers(
+    principal: AuthenticatedSessionPrincipal,
+    input: { readonly cursor?: string; readonly limit: number; readonly status?: string },
+  ) {
+    await this.dependencies.access.authorize(principal, 'players.list');
+    return this.requireOperations().listPlayers(input);
   }
 
   async listInvites(
@@ -208,4 +370,46 @@ export class AdminService {
     await this.dependencies.access.authorize(principal, 'audits.list');
     return this.dependencies.store.listAuditEvents(limit);
   }
+
+  private requireOperations(): RoundOperationsStore {
+    if (this.dependencies.operations === undefined) {
+      throw new ApiModuleError('INTERNAL_ERROR', 'Round operations are not configured', 500);
+    }
+    return this.dependencies.operations;
+  }
+
+  private async cancelUsingAuthoritativePath(
+    principal: AuthenticatedSessionPrincipal,
+    roundId: string,
+    reason: string,
+    requestId: string,
+    action: string,
+  ) {
+    const administrator = await this.dependencies.access.authorize(principal, action);
+    const receipt = await this.requireOperations().cancelRound({
+      administratorAccountId: administrator.accountId,
+      now: this.dependencies.clock.now(),
+      reason: auditReason(reason),
+      requestId,
+      roundId,
+    });
+    if (receipt === null) resourceNotFound('The round was not found or is already completed');
+    await Promise.all(
+      receipt.playerIds.map((playerId) =>
+        this.dependencies.locationStops?.deleteRound(receipt.roundId, playerId),
+      ),
+    );
+    return {
+      acceptedAt: receipt.acceptedAt,
+      eventRevision: receipt.eventRevision,
+      roundId: receipt.roundId,
+      status: receipt.status,
+    };
+  }
+}
+
+export function createAdminService(
+  dependencies: ConstructorParameters<typeof AdminService>[0],
+): AdminService {
+  return new AdminService(dependencies);
 }
