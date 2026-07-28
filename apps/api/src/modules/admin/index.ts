@@ -1,4 +1,13 @@
-export { AdministratorAccess, FixedWindowAdministratorRateLimiter } from './access';
-export { registerAdminRoutes, type AdminAccessTokenAuthenticator } from './routes';
-export { AdminService, redactSensitiveText } from './service';
+export {
+  AdministratorAccess,
+  createAdministratorAccess,
+  FixedWindowAdministratorRateLimiter,
+  type NamedAdministratorAccounts,
+} from './access';
+export {
+  registerAdminRoutes,
+  type AdminAccessTokenAuthenticator,
+  type AdminRouteDependencies,
+} from './routes';
+export { AdminService, createAdminService, redactSensitiveText } from './service';
 export type * from './types';

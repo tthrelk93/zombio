@@ -81,6 +81,14 @@ export interface RoundStateView {
   readonly winnerPlayerId: string | null;
 }
 
+export interface RoundRosterView {
+  readonly roundId: string;
+  readonly members: {
+    readonly displayName: string;
+    readonly playerId: string;
+  }[];
+}
+
 type RefreshRotationResult =
   | { readonly kind: 'rotated'; readonly session: SessionIdentity }
   | { readonly kind: 'expired' | 'invalid' | 'reused' };
@@ -780,22 +788,27 @@ export class IdentityRoundsRepository {
   async listRounds(input: {
     readonly cursor?: string;
     readonly limit: number;
+    readonly playerId: string;
     readonly status?: RoundStatus;
   }): Promise<{
     readonly page: { readonly nextCursor: string | null };
     readonly rounds: readonly RoundSummaryView[];
   }> {
-    let query = this.database.selectFrom('rounds').selectAll('rounds');
+    let query = this.database
+      .selectFrom('rounds')
+      .innerJoin('round_participants', 'round_participants.round_id', 'rounds.id')
+      .selectAll('rounds')
+      .where('round_participants.player_id', '=', input.playerId);
     if (input.status !== undefined) query = query.where('status', '=', input.status);
     if (input.cursor !== undefined) {
       const cursor = decodeCursor(input.cursor);
       if (cursor !== null) {
         query = query.where((expressions) =>
           expressions.or([
-            expressions('starts_at', '>', cursor.startsAt),
+            expressions('rounds.starts_at', '>', cursor.startsAt),
             expressions.and([
-              expressions('starts_at', '=', cursor.startsAt),
-              expressions('id', '>', cursor.id),
+              expressions('rounds.starts_at', '=', cursor.startsAt),
+              expressions('rounds.id', '>', cursor.id),
             ]),
           ]),
         );
@@ -803,8 +816,8 @@ export class IdentityRoundsRepository {
     }
 
     const rows = await query
-      .orderBy('starts_at', 'asc')
-      .orderBy('id', 'asc')
+      .orderBy('rounds.starts_at', 'asc')
+      .orderBy('rounds.id', 'asc')
       .limit(input.limit + 1)
       .execute();
     const selected = rows.slice(0, input.limit);
@@ -820,6 +833,36 @@ export class IdentityRoundsRepository {
             : null,
       },
       rounds,
+    };
+  }
+
+  async getRoundRoster(
+    roundId: string,
+    requestingPlayerId: string,
+  ): Promise<RoundRosterView | null> {
+    const membership = await this.database
+      .selectFrom('round_participants')
+      .select(['id'])
+      .where('round_id', '=', roundId)
+      .where('player_id', '=', requestingPlayerId)
+      .executeTakeFirst();
+    if (membership === undefined) return null;
+
+    const members = await this.database
+      .selectFrom('round_participants')
+      .innerJoin('players', 'players.id', 'round_participants.player_id')
+      .select(['players.display_name', 'players.id'])
+      .where('round_participants.round_id', '=', roundId)
+      .orderBy('round_participants.joined_at', 'asc')
+      .orderBy('round_participants.id', 'asc')
+      .limit(25)
+      .execute();
+    return {
+      members: members.map((member) => ({
+        displayName: member.display_name,
+        playerId: member.id,
+      })),
+      roundId,
     };
   }
 
@@ -1014,7 +1057,7 @@ export class IdentityRoundsRepository {
         return { kind: 'not-joinable' };
       }
 
-      const invite = await transaction
+      const targetedInvite = await transaction
         .selectFrom('idempotency_records')
         .select(['response_body'])
         .where('scope', '=', inviteScope(input.roundId, input.playerId))
@@ -1022,21 +1065,43 @@ export class IdentityRoundsRepository {
         .orderBy('created_at', 'desc')
         .forUpdate()
         .executeTakeFirst();
-      const metadata = invite === undefined ? null : readInviteMetadata(invite.response_body);
-      if (
-        invite === undefined ||
-        metadata === null ||
-        metadata.roundId !== input.roundId ||
-        metadata.inviteePlayerId !== input.playerId ||
-        metadata.inviteId !== input.inviteCode
-      ) {
-        return { kind: 'invite-invalid' };
-      }
+      const metadata =
+        targetedInvite === undefined ? null : readInviteMetadata(targetedInvite.response_body);
+      const targetedInviteValid =
+        metadata !== null &&
+        metadata.roundId === input.roundId &&
+        metadata.inviteePlayerId === input.playerId &&
+        metadata.inviteId === input.inviteCode;
+
+      const generalInvite = targetedInviteValid
+        ? undefined
+        : await transaction
+            .selectFrom('general_round_invitations')
+            .select(['id', 'maximum_uses', 'use_count'])
+            .where('round_id', '=', input.roundId)
+            .where('code_hash', '=', hashGeneralInviteCode(input.inviteCode))
+            .where('expires_at', '>', input.now)
+            .where('revoked_at', 'is', null)
+            .forUpdate()
+            .executeTakeFirst();
+      if (!targetedInviteValid && generalInvite === undefined) return { kind: 'invite-invalid' };
 
       const existing = await this.findParticipant(transaction, input.roundId, input.playerId);
       if (existing !== null) {
         await this.insertJoinIdempotency(transaction, input, scope, requestHash, existing);
         return { kind: 'joined', participant: existing };
+      }
+
+      if (generalInvite !== undefined) {
+        const priorUse = await transaction
+          .selectFrom('general_round_invitation_uses')
+          .select(['invitation_id'])
+          .where('invitation_id', '=', generalInvite.id)
+          .where('player_id', '=', input.playerId)
+          .executeTakeFirst();
+        if (priorUse === undefined && generalInvite.use_count >= generalInvite.maximum_uses) {
+          return { kind: 'invite-invalid' };
+        }
       }
 
       const participant = await transaction
@@ -1053,6 +1118,19 @@ export class IdentityRoundsRepository {
         .returningAll()
         .executeTakeFirstOrThrow();
       const mappedParticipant = await this.mapParticipant(transaction, participant);
+
+      if (generalInvite !== undefined) {
+        await transaction
+          .insertInto('general_round_invitation_uses')
+          .values({ invitation_id: generalInvite.id, player_id: input.playerId })
+          .onConflict((conflict) => conflict.columns(['invitation_id', 'player_id']).doNothing())
+          .execute();
+        await transaction
+          .updateTable('general_round_invitations')
+          .set({ use_count: sql`use_count + 1` })
+          .where('id', '=', generalInvite.id)
+          .execute();
+      }
 
       await this.insertJoinIdempotency(transaction, input, scope, requestHash, mappedParticipant);
 
@@ -1585,6 +1663,10 @@ function hashJoinRequest(roundId: string, playerId: string, inviteCode: string):
   return createHash('sha256')
     .update(`${roundId}\u0000${playerId}\u0000${inviteCode}`, 'utf8')
     .digest();
+}
+
+function hashGeneralInviteCode(inviteCode: string): Uint8Array {
+  return createHash('sha256').update(inviteCode, 'utf8').digest();
 }
 
 function hashInviteRequest(roundId: string, inviteePlayerId: string, expiresAt: Date): Uint8Array {
