@@ -1,4 +1,7 @@
-import { ClientSubscribeRoundMessageSchema, ServerWebSocketMessageSchema } from '@zombio/contracts';
+import {
+  ClientSubscribeRoundMessageSchema,
+  OfficePilotServerWebSocketMessageSchema,
+} from '@zombio/contracts';
 
 import { type ApiClient, type RoundState } from '../api';
 import { type SessionStore } from '../auth/session-store';
@@ -150,7 +153,7 @@ export class RoundSocket {
     } catch {
       return;
     }
-    const parsed = ServerWebSocketMessageSchema.safeParse(decoded);
+    const parsed = OfficePilotServerWebSocketMessageSchema.safeParse(decoded);
     if (!parsed.success || this.seenEventIds.has(parsed.data.eventId)) {
       return;
     }

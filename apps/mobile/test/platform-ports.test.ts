@@ -16,6 +16,17 @@ describe('injected platform ports', () => {
     });
 
     expect(await sessions.accessToken()).toBe('access-token-with-enough-characters');
+
+    await sessions.writePendingInvite({
+      code: 'office-pilot-invite-code-0001',
+      roundId: null,
+    });
+    expect(await sessions.readPendingInvite()).toEqual({
+      code: 'office-pilot-invite-code-0001',
+      roundId: null,
+    });
+    await sessions.clearPendingInvite();
+    expect(await sessions.readPendingInvite()).toBeNull();
   });
 
   it('opens browser WebSockets without React Native header options', () => {

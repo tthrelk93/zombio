@@ -5,11 +5,9 @@ import {
   ApiErrorSchema,
   ConsentWithdrawalReceiptSchema,
   CreateSafetyBlockRequestSchema,
-  CreateAccountRequestSchema,
   CreateSessionRequestSchema,
   DeleteAccountReceiptSchema,
   DeleteAccountRequestSchema,
-  DeviceRegistrationRequestSchema,
   DeviceRegistrationSchema,
   InfectionAttemptSchema,
   ForfeitRoundRequestSchema,
@@ -17,6 +15,10 @@ import {
   LocationSampleRequestSchema,
   LocationSampleReceiptSchema,
   NearbyTargetsSchema,
+  LocationConsentReceiptSchema,
+  OfficePilotCreateAccountRequestSchema,
+  OfficePilotDeviceRegistrationRequestSchema,
+  PublicRuntimeConfigurationSchema,
   ParticipantSchema,
   PreRegistrationEligibilityProofRequestSchema,
   PreRegistrationEligibilityProofResponseSchema,
@@ -29,6 +31,7 @@ import {
   RoundStateSchema,
   SafetyBlockReceiptSchema,
   SetAdultEligibilityRequestSchema,
+  SetLocationConsentRequestSchema,
   StartInfectionRequestSchema,
   TokenSetSchema,
   WithdrawConsentRequestSchema,
@@ -74,6 +77,7 @@ export type RoundState = ReturnType<(typeof RoundStateSchema)['parse']>;
 export type Participant = ReturnType<(typeof ParticipantSchema)['parse']>;
 export type InfectionAttempt = ReturnType<(typeof InfectionAttemptSchema)['parse']>;
 export type LocationSample = ReturnType<(typeof LocationSampleRequestSchema)['parse']>;
+export type RuntimeConfiguration = ReturnType<(typeof PublicRuntimeConfigurationSchema)['parse']>;
 
 export class ApiClient {
   private refreshPromise: Promise<TokenSet> | null = null;
@@ -163,10 +167,16 @@ export class ApiClient {
     );
   }
 
-  async createAccount(input: unknown): Promise<Account> {
-    return this.request('/api/v1/accounts', AccountSchema, {
+  getRuntimeConfiguration(): Promise<RuntimeConfiguration> {
+    return this.request(REST_ROUTES.runtimeConfiguration.path, PublicRuntimeConfigurationSchema, {
       authenticated: false,
-      body: CreateAccountRequestSchema.parse(input),
+    });
+  }
+
+  async createAccount(input: unknown): Promise<Account> {
+    return this.request(REST_ROUTES.createAccount.path, AccountSchema, {
+      authenticated: false,
+      body: OfficePilotCreateAccountRequestSchema.parse(input),
       method: 'POST',
     });
   }
@@ -238,6 +248,15 @@ export class ApiClient {
     return this.request('/api/v1/me/consent-withdrawals', ConsentWithdrawalReceiptSchema, {
       body: WithdrawConsentRequestSchema.parse(input),
       method: 'POST',
+    });
+  }
+
+  setLocationConsent(
+    input: unknown,
+  ): Promise<ReturnType<(typeof LocationConsentReceiptSchema)['parse']>> {
+    return this.request(REST_ROUTES.setLocationConsent.path, LocationConsentReceiptSchema, {
+      body: SetLocationConsentRequestSchema.parse(input),
+      method: 'PUT',
     });
   }
 
@@ -318,7 +337,7 @@ export class ApiClient {
   }
 
   registerDevice(input: unknown): Promise<ReturnType<(typeof DeviceRegistrationSchema)['parse']>> {
-    const body = DeviceRegistrationRequestSchema.parse(input);
+    const body = OfficePilotDeviceRegistrationRequestSchema.parse(input);
     return this.request(
       `/api/v1/devices/${encodeURIComponent(body.deviceId)}`,
       DeviceRegistrationSchema,

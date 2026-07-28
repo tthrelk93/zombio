@@ -1,4 +1,4 @@
-import type { PushPayload } from '@zombio/contracts';
+import type { OfficePilotPushPayload } from '@zombio/contracts';
 import { useEffect, useRef, useState } from 'react';
 
 import {
@@ -7,10 +7,12 @@ import {
   type AdultEligibilityProof,
   type RoundList,
   type RoundState,
+  type RuntimeConfiguration,
 } from './api';
 import { attestAdultEligibility } from './auth/adult-eligibility';
 import { SessionStore } from './auth/session-store';
 import { PlayerClientError, publicErrorMessage } from './errors';
+import { applyRuntimeConfiguration, isAppVersionSupported, isTrustedJoinUrl } from './config';
 import { createIdempotencyKey } from './ids';
 import { getDefaultLocationController, LocationController } from './location/location-service';
 import {
@@ -22,7 +24,14 @@ import type { MobilePlatformPorts } from './platform/ports';
 import { getMobilePlatformPorts } from './platform/runtime';
 import { RoundSocket } from './realtime/round-socket';
 import { BlockStore } from './state/block-store';
-import { EMPTY_LIVE_ROUND, parseRoundInvite, type LiveRound } from './state/game-state';
+import {
+  applyPolledProximityCapability,
+  EMPTY_LIVE_ROUND,
+  expireProximityCapability,
+  parsePendingInviteLink,
+  parseRoundInvite,
+  type LiveRound,
+} from './state/game-state';
 
 const CONSENT_KEY = 'zombio.location-consent.v1';
 
@@ -32,6 +41,8 @@ export type ReportCategory =
   'cheating' | 'harassment' | 'inappropriate_name' | 'other' | 'unsafe_behavior';
 
 export interface RegistrationInput {
+  readonly acceptsLegal: boolean;
+  readonly acceptsLocation: boolean;
   readonly displayName: string;
   readonly email: string;
   readonly password: string;
@@ -47,18 +58,20 @@ export interface PlayerClientModel {
   readonly inviteRoundId: string | null;
   readonly liveRound: LiveRound;
   readonly locationConsent: boolean;
+  readonly locationTracking: boolean;
   readonly notice: string | null;
   readonly pushEnabled: boolean;
   readonly ready: boolean;
   readonly rounds: readonly RoundSummary[];
+  readonly runtimeConfiguration: RuntimeConfiguration | null;
   readonly clearAdultEligibilityProof: () => void;
   readonly clearMessages: () => void;
   readonly deleteAccount: () => Promise<void>;
   readonly enableAlerts: () => Promise<void>;
-  readonly enableLocationConsent: () => Promise<void>;
+  readonly enableLocationConsent: () => Promise<boolean>;
   readonly forfeit: () => Promise<void>;
   readonly infect: () => Promise<void>;
-  readonly joinRound: (roundId: string) => Promise<void>;
+  readonly joinRound: (roundId: string) => Promise<boolean>;
   readonly logIn: (email: string, password: string) => Promise<void>;
   readonly logOut: () => Promise<void>;
   readonly openRound: (roundId: string) => Promise<void>;
@@ -71,6 +84,9 @@ export interface PlayerClientModel {
     block: boolean,
   ) => Promise<void>;
   readonly reverseInfection: () => Promise<void>;
+  readonly setRoundScreenActive: (active: boolean) => void;
+  readonly startOrResumeTracking: () => Promise<void>;
+  readonly stopTracking: () => Promise<void>;
   readonly verifyAdultEligibility: (dateOfBirth: string, confirmsAdult: boolean) => Promise<void>;
   readonly withdrawLocationConsent: () => Promise<void>;
 }
@@ -117,20 +133,32 @@ export function usePlayerClient(
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [inviteRoundId, setInviteRoundId] = useState<string | null>(null);
   const [liveRound, setLiveRound] = useState<LiveRound>(EMPTY_LIVE_ROUND);
-  const [locationConsent, setLocationConsent] = useState(true);
+  const [locationConsent, setLocationConsent] = useState(false);
+  const [locationTracking, setLocationTracking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [ready, setReady] = useState(false);
   const [rounds, setRounds] = useState<readonly RoundSummary[]>([]);
+  const [roundScreenActive, setRoundScreenActive] = useState(false);
+  const [runtimeConfiguration, setRuntimeConfiguration] = useState<RuntimeConfiguration | null>(
+    null,
+  );
 
-  const run = async (operation: () => Promise<void>): Promise<void> => {
+  const commitLiveRound = (next: LiveRound): void => {
+    liveRoundRef.current = next;
+    setLiveRound(next);
+  };
+
+  const run = async (operation: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
     setErrorMessage(null);
     setNotice(null);
     try {
       await operation();
+      return true;
     } catch (error) {
       setErrorMessage(publicErrorMessage(error));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -142,12 +170,24 @@ export function usePlayerClient(
   };
 
   const applySnapshot = (snapshot: RoundState): void => {
-    const next = { ...EMPTY_LIVE_ROUND, roundState: snapshot };
-    liveRoundRef.current = next;
-    setLiveRound(next);
+    const current = liveRoundRef.current;
+    const next = {
+      ...EMPTY_LIVE_ROUND,
+      ...(current.roundState?.round.id === snapshot.round.id
+        ? {
+            finalStand: current.finalStand,
+            infection: current.infection,
+            proximityExpiresAt: current.proximityExpiresAt,
+            proximityToken: current.proximityToken,
+            threatNearby: current.threatNearby,
+          }
+        : {}),
+      roundState: snapshot,
+    };
+    commitLiveRound(next);
     socketRef.current?.start(snapshot.round.id, snapshot);
     if (snapshot.round.status === 'completed' || !snapshot.self) {
-      void location.stop('round-ended');
+      void location.stop('round-ended').then(() => setLocationTracking(false));
     }
   };
 
@@ -165,14 +205,13 @@ export function usePlayerClient(
       {
         onConnectionState: setConnectionState,
         onLiveRound: (next) => {
-          liveRoundRef.current = next;
-          setLiveRound(next);
+          commitLiveRound(next);
           if (next.roundState?.round.status === 'completed') {
-            void location.stop('round-ended');
+            void location.stop('round-ended').then(() => setLocationTracking(false));
           }
         },
         onRoundEnded: () => {
-          void location.stop('round-ended');
+          void location.stop('round-ended').then(() => setLocationTracking(false));
         },
       },
       undefined,
@@ -181,9 +220,30 @@ export function usePlayerClient(
 
     let active = true;
     const bootstrap = async () => {
+      await location.ensureInactiveAfterColdStart();
+      const policy = applyRuntimeConfiguration(await api.getRuntimeConfiguration());
+      if (
+        !isAppVersionSupported(
+          ports.appVersion.replace(/-web$/u, ''),
+          policy.minimumSupportedAppVersion,
+        )
+      ) {
+        throw new PlayerClientError('Update ZombIO before continuing.', {
+          code: 'UNSAFE_CLIENT_VERSION',
+        });
+      }
+      if (active) {
+        setRuntimeConfiguration(policy);
+        setLocationTracking(false);
+      }
       const consent = await ports.storage.getItem(CONSENT_KEY);
       if (active) {
-        setLocationConsent(consent !== 'withdrawn');
+        setLocationConsent(consent === 'accepted');
+      }
+      const pendingInvite = await sessions.readPendingInvite();
+      if (active && pendingInvite) {
+        setInviteCode(pendingInvite.code);
+        setInviteRoundId(pendingInvite.roundId);
       }
       if (await sessions.readTokens()) {
         try {
@@ -196,20 +256,34 @@ export function usePlayerClient(
         setReady(true);
       }
     };
-    void bootstrap();
+    void bootstrap().catch((error) => {
+      if (active) {
+        setErrorMessage(publicErrorMessage(error));
+        setReady(true);
+      }
+    });
 
-    const readInvite = (url: string | null) => {
+    const readInvite = async (url: string | null) => {
       if (!url) {
         return;
       }
-      const invite = parseRoundInvite(url);
+      if (!isTrustedJoinUrl(url)) {
+        return;
+      }
+      const invite = parsePendingInviteLink(url);
       if (invite) {
+        await sessions.writePendingInvite({
+          code: invite.inviteCode,
+          roundId: invite.roundId,
+        });
         setInviteCode(invite.inviteCode);
         setInviteRoundId(invite.roundId);
       }
     };
-    void ports.linking.getInitialUrl().then(readInvite);
-    const stopLinkingObserver = ports.linking.observe(readInvite);
+    void ports.linking.getInitialUrl().then((url) => readInvite(url));
+    const stopLinkingObserver = ports.linking.observe((url) => {
+      void readInvite(url);
+    });
     const stopLifecycleObserver = ports.lifecycle.observe((state) => {
       if (state === 'active') {
         socketRef.current?.reconnectNow();
@@ -229,7 +303,7 @@ export function usePlayerClient(
     };
   }, []);
 
-  const handlePush = async (payload: PushPayload): Promise<void> => {
+  const handlePush = async (payload: OfficePilotPushPayload): Promise<void> => {
     if (payload.roundId === liveRoundRef.current.roundState?.round.id) {
       try {
         const snapshot = await api.getRound(payload.roundId);
@@ -239,6 +313,57 @@ export function usePlayerClient(
       }
     }
   };
+
+  useEffect(() => {
+    const snapshot = liveRound.roundState;
+    const shouldPoll =
+      roundScreenActive &&
+      snapshot?.round.status === 'active' &&
+      snapshot.self?.state === 'zombie_active';
+    if (!shouldPoll || !snapshot) {
+      return;
+    }
+
+    let disposed = false;
+    const poll = async () => {
+      try {
+        const response = await api.listNearbyTargets(snapshot.round.id);
+        if (disposed) {
+          return;
+        }
+        const target = response.targets.find(
+          (candidate) => Date.parse(candidate.expiresAt) > Date.now(),
+        );
+        commitLiveRound(applyPolledProximityCapability(liveRoundRef.current, target ?? null));
+      } catch {
+        if (!disposed) {
+          commitLiveRound(expireProximityCapability(liveRoundRef.current));
+        }
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 5_000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [
+    roundScreenActive,
+    liveRound.roundState?.round.id,
+    liveRound.roundState?.round.status,
+    liveRound.roundState?.self?.state,
+  ]);
+
+  useEffect(() => {
+    if (!liveRound.proximityExpiresAt) {
+      return;
+    }
+    const delay = Math.max(0, Date.parse(liveRound.proximityExpiresAt) - Date.now());
+    const timer = setTimeout(() => {
+      commitLiveRound(expireProximityCapability(liveRoundRef.current));
+    }, delay + 10);
+    return () => clearTimeout(timer);
+  }, [liveRound.proximityExpiresAt]);
 
   const clearAdultEligibilityProof = (): void => {
     adultEligibilityProofGenerationRef.current += 1;
@@ -273,6 +398,11 @@ export function usePlayerClient(
 
   const register = async (input: RegistrationInput): Promise<void> => {
     await run(async () => {
+      if (!input.acceptsLegal || !runtimeConfiguration) {
+        throw new PlayerClientError('Accept the current terms and privacy policy first.', {
+          code: 'CONSENT_REQUIRED',
+        });
+      }
       const proof = adultEligibilityProofRef.current;
       clearAdultEligibilityProof();
       if (!proof || Date.parse(proof.expiresAt) <= Date.now()) {
@@ -280,26 +410,28 @@ export function usePlayerClient(
           code: 'VALIDATION_FAILED',
         });
       }
+      const acceptedAt = new Date().toISOString();
       await api.createAccount({
         adultEligibilityToken: proof.adultEligibilityToken,
         displayName: input.displayName,
         email: input.email,
         password: input.password,
-        consent: {
-          termsVersion: '1',
-          privacyVersion: '1',
-          locationProcessingAcceptedAt: new Date().toISOString(),
+        legalAcceptance: {
+          acceptedAt,
+          termsVersion: runtimeConfiguration.termsVersion,
+          privacyVersion: runtimeConfiguration.privacyVersion,
         },
+        locationConsent: input.acceptsLocation ? { acceptedAt } : null,
       });
       await api.createSession({
         email: input.email,
         password: input.password,
         deviceId: await sessions.deviceId(),
       });
-      await ports.storage.setItem(CONSENT_KEY, 'accepted');
-      setLocationConsent(true);
+      await ports.storage.setItem(CONSENT_KEY, input.acceptsLocation ? 'accepted' : 'withdrawn');
+      setLocationConsent(input.acceptsLocation);
       await loadAccount();
-      setNotice('Account created. Location remains off until you join an active round.');
+      setNotice('Account created. Tracking remains off until you explicitly start it.');
     });
   };
 
@@ -315,6 +447,7 @@ export function usePlayerClient(
     await run(async () => {
       socketRef.current?.stop();
       await location.stop('logout');
+      setLocationTracking(false);
       try {
         await api.deleteSession();
       } finally {
@@ -335,17 +468,33 @@ export function usePlayerClient(
     });
   };
 
-  const joinRound = async (roundId: string): Promise<void> => {
-    await run(async () => {
+  const joinRound = async (roundId: string): Promise<boolean> => {
+    return run(async () => {
       if (!locationConsent) {
         throw new PlayerClientError('Accept the location disclosure before joining.', {
           code: 'CONSENT_REQUIRED',
         });
       }
+      const linkedInvite = parsePendingInviteLink(roundId);
+      if (linkedInvite) {
+        await sessions.writePendingInvite({
+          code: linkedInvite.inviteCode,
+          roundId: linkedInvite.roundId,
+        });
+        setInviteCode(linkedInvite.inviteCode);
+        setInviteRoundId(linkedInvite.roundId);
+      }
       const parsedInvite = parseRoundInvite(roundId);
-      const resolvedRoundId = parsedInvite?.roundId ?? roundId;
+      const resolvedRoundId = linkedInvite?.roundId ?? parsedInvite?.roundId ?? null;
+      if (!resolvedRoundId) {
+        throw new PlayerClientError('Select the invited round from the list to continue.', {
+          code: 'VALIDATION_FAILED',
+        });
+      }
       const resolvedInviteCode =
-        parsedInvite?.inviteCode ?? (inviteRoundId === resolvedRoundId ? inviteCode : null);
+        linkedInvite?.inviteCode ??
+        parsedInvite?.inviteCode ??
+        (inviteRoundId === null || inviteRoundId === resolvedRoundId ? inviteCode : null);
       if (!resolvedInviteCode) {
         throw new PlayerClientError('Open a valid round invitation before joining.', {
           code: 'VALIDATION_FAILED',
@@ -357,22 +506,46 @@ export function usePlayerClient(
       });
       const snapshot = await api.getRound(resolvedRoundId);
       applySnapshot(snapshot);
-      if (snapshot.round.status === 'active') {
-        const permission = await location.start(resolvedRoundId);
-        if (!permission.granted) {
-          throw new PlayerClientError(
-            'Location access is required during an active round. You are joined, but tracking is off.',
-            { code: 'LOCATION_PERMISSION_REQUIRED' },
-          );
-        }
-      }
+      await sessions.clearPendingInvite();
       setInviteCode(null);
       setInviteRoundId(null);
       setNotice(
         snapshot.round.status === 'active'
-          ? 'Joined. Location uploads stop automatically when participation ends.'
-          : 'Joined. Location will stay off until the round becomes active.',
+          ? 'Joined. Use Start tracking when you are ready to participate.'
+          : 'Joined. Tracking stays off until the round is active and you start it.',
       );
+    });
+  };
+
+  const startOrResumeTracking = async (): Promise<void> => {
+    await run(async () => {
+      const snapshot = liveRoundRef.current.roundState;
+      if (snapshot?.round.status !== 'active' || !snapshot.self) {
+        throw new PlayerClientError('Open a joined active round first.', {
+          code: 'ROUND_NOT_ACTIVE',
+        });
+      }
+      if (!locationConsent) {
+        throw new PlayerClientError('Accept the location disclosure before tracking.', {
+          code: 'CONSENT_REQUIRED',
+        });
+      }
+      const permission = await location.start(snapshot.round.id);
+      if (!permission.granted) {
+        throw new PlayerClientError('Location permission was not granted.', {
+          code: 'LOCATION_PERMISSION_REQUIRED',
+        });
+      }
+      setLocationTracking(true);
+      setNotice('Tracking started for this active round. You can stop it at any time.');
+    });
+  };
+
+  const stopTracking = async (): Promise<void> => {
+    await run(async () => {
+      await location.stop('manual');
+      setLocationTracking(false);
+      setNotice('Tracking stopped. Use Resume tracking to continue this round.');
     });
   };
 
@@ -432,6 +605,7 @@ export function usePlayerClient(
       }
       socketRef.current?.stop();
       await location.stop('forfeit');
+      setLocationTracking(false);
       setConnectionState('offline');
       await api.forfeitRound(roundId, {
         reason: 'player_request',
@@ -447,6 +621,7 @@ export function usePlayerClient(
     await run(async () => {
       socketRef.current?.stop();
       await location.stop('consent-withdrawn');
+      setLocationTracking(false);
       await ports.storage.setItem(CONSENT_KEY, 'withdrawn');
       setLocationConsent(false);
       setConnectionState('offline');
@@ -458,12 +633,22 @@ export function usePlayerClient(
     });
   };
 
-  const enableLocationConsent = async (): Promise<void> => {
-    await ports.storage.setItem(CONSENT_KEY, 'accepted');
-    setLocationConsent(true);
-    setNotice(
-      'Location consent accepted. Permission is requested only when you join an active round.',
-    );
+  const enableLocationConsent = async (): Promise<boolean> => {
+    return run(async () => {
+      if (!runtimeConfiguration) {
+        throw new PlayerClientError('The current privacy policy is unavailable.', {
+          code: 'NETWORK',
+        });
+      }
+      await api.setLocationConsent({
+        acceptedAt: new Date().toISOString(),
+        privacyVersion: runtimeConfiguration.privacyVersion,
+        idempotencyKey: createIdempotencyKey('location-consent'),
+      });
+      await ports.storage.setItem(CONSENT_KEY, 'accepted');
+      setLocationConsent(true);
+      setNotice('Location consent accepted. Tracking still requires an explicit Start action.');
+    });
   };
 
   const reportAndBlock = async (
@@ -478,6 +663,7 @@ export function usePlayerClient(
         await blocks.block(playerId);
         socketRef.current?.stop();
         await location.stop('blocked');
+        setLocationTracking(false);
         setConnectionState('offline');
         await api.createSafetyBlock({
           blockedPlayerId: playerId,
@@ -501,6 +687,7 @@ export function usePlayerClient(
     await run(async () => {
       socketRef.current?.stop();
       await location.stop('deletion');
+      setLocationTracking(false);
       await api.deleteAccount();
       await sessions.clear();
       setAccount(null);
@@ -522,10 +709,12 @@ export function usePlayerClient(
     inviteRoundId,
     liveRound,
     locationConsent,
+    locationTracking,
     notice,
     pushEnabled,
     ready,
     rounds,
+    runtimeConfiguration,
     clearAdultEligibilityProof,
     clearMessages: () => {
       setErrorMessage(null);
@@ -540,10 +729,15 @@ export function usePlayerClient(
     logIn,
     logOut,
     openRound,
-    refreshRounds: () => run(loadRounds),
+    refreshRounds: async () => {
+      await run(loadRounds);
+    },
     register,
     reportAndBlock,
     reverseInfection,
+    setRoundScreenActive,
+    startOrResumeTracking,
+    stopTracking,
     verifyAdultEligibility,
     withdrawLocationConsent,
   };
