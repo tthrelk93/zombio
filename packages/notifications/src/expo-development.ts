@@ -35,7 +35,11 @@ function classifyExpoError(errorCode: string | undefined): {
   }
 }
 
-export class ExpoDevelopmentNotificationProvider implements ReceiptAwareNotificationProvider {
+export function isExpoPushToken(token: string): boolean {
+  return Expo.isExpoPushToken(token);
+}
+
+export class ExpoNotificationProvider implements ReceiptAwareNotificationProvider {
   private readonly client: ExpoPushClient;
 
   constructor(options: ExpoDevelopmentProviderOptions = {}) {
@@ -46,7 +50,7 @@ export class ExpoDevelopmentNotificationProvider implements ReceiptAwareNotifica
 
   async send(message: PushMessage): Promise<PushDeliveryResult> {
     assertPrivacySafePushMessage(message);
-    if (!Expo.isExpoPushToken(message.destination.token)) {
+    if (!isExpoPushToken(message.destination.token)) {
       return {
         status: 'discarded',
         providerMessageId: null,
@@ -145,6 +149,15 @@ export class ExpoDevelopmentNotificationProvider implements ReceiptAwareNotifica
     return results;
   }
 }
+
+export function createExpoNotificationProvider(
+  options: ExpoDevelopmentProviderOptions = {},
+): ExpoNotificationProvider {
+  return new ExpoNotificationProvider(options);
+}
+
+/** @deprecated Use ExpoNotificationProvider. */
+export class ExpoDevelopmentNotificationProvider extends ExpoNotificationProvider {}
 
 export function isInvalidPushTokenError(errorCode: string | null): boolean {
   return errorCode === 'DeviceNotRegistered';

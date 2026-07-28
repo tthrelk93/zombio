@@ -6,6 +6,7 @@ import { GameRealtimeHub } from './realtime';
 const roundId = '10000000-0000-4000-8000-000000000001';
 const participantA = '20000000-0000-4000-8000-000000000001';
 const participantB = '20000000-0000-4000-8000-000000000002';
+const participantC = '20000000-0000-4000-8000-000000000003';
 
 describe('GameRealtimeHub', () => {
   it('broadcasts targetless infection state and scopes participant state to its owner', async () => {
@@ -14,6 +15,7 @@ describe('GameRealtimeHub', () => {
       participants: [
         { participantId: participantA, playerId: '30000000-0000-4000-8000-000000000001' },
         { participantId: participantB, playerId: '30000000-0000-4000-8000-000000000002' },
+        { participantId: participantC, playerId: '30000000-0000-4000-8000-000000000003' },
       ],
     });
     const started = applyGameCommand(initial, {

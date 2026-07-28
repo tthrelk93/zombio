@@ -28,3 +28,9 @@ export {
   type ProximityParticipants,
   type StoredProximityCapability,
 } from './proximity-service';
+export {
+  PrivacySafeNearbyAlertSink,
+  createNearbyAlertSink,
+  type NearbyAlertNotificationPort,
+  type NearbyAlertRealtimePort,
+} from './nearby-alerts';

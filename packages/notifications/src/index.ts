@@ -9,6 +9,9 @@ export {
 } from './payload-policy';
 export {
   ExpoDevelopmentNotificationProvider,
+  ExpoNotificationProvider,
+  createExpoNotificationProvider,
+  isExpoPushToken,
   isInvalidPushTokenError,
   type ExpoDevelopmentProviderOptions,
   type ExpoPushClient,

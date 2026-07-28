@@ -77,8 +77,8 @@ describe('round start and deterministic replay', () => {
     expect(replayRound(initial, history)).toEqual(state);
   });
 
-  it('cancels a round with fewer than two participants without selecting a zombie', () => {
-    const initial = createRound({ roundId: 'small-round', participants: participantSeeds(1) });
+  it('cancels a round with fewer than three participants without selecting a zombie', () => {
+    const initial = createRound({ roundId: 'small-round', participants: participantSeeds(2) });
     const transition = applyGameCommand(initial, {
       type: 'round.start',
       commandId: 'start-small',
@@ -202,6 +202,7 @@ describe('infection boundaries', () => {
     expect(transition.commandStatus).toBe('rejected');
     expect(transition.events.map(({ type }) => type)).toEqual([
       'infection.confirmed',
+      'round.final_stand_started',
       'command.rejected',
     ]);
     const converted = state.participants.find(
@@ -240,14 +241,21 @@ describe('infection boundaries', () => {
 });
 
 describe('forfeit and conclusion rules', () => {
-  it('ends with no winner when the only survivor forfeits', () => {
-    const { state: started } = startRound(2);
-    const survivor = roles(started).survivors[0];
-    if (survivor === undefined) throw new Error('Expected a survivor');
-    const transition = applyGameCommand(started, {
+  it('ends with a zombie win when every survivor forfeits', () => {
+    const { state: started } = startRound(3);
+    const [first, survivor] = roles(started).survivors;
+    if (first === undefined || survivor === undefined) throw new Error('Expected survivors');
+    const finalStand = applyGameCommand(started, {
+      type: 'participant.forfeit',
+      commandId: 'forfeit-first',
+      at: START_AT + 1,
+      participantId: first.participantId,
+      reason: 'location_timeout',
+    });
+    const transition = applyGameCommand(finalStand.state, {
       type: 'participant.forfeit',
       commandId: 'forfeit-last',
-      at: START_AT + 1,
+      at: START_AT + 2,
       participantId: survivor.participantId,
       reason: 'location_timeout',
     });
@@ -260,7 +268,7 @@ describe('forfeit and conclusion rules', () => {
     ]);
   });
 
-  it('uses committed conversion sequence when confirmations share a timestamp', () => {
+  it('records a zombie win when simultaneous confirmations consume the final survivor', () => {
     const { state: started } = startRound(3);
     const { initialZombie, survivors } = roles(started);
     const first = survivors[0];
@@ -290,8 +298,9 @@ describe('forfeit and conclusion rules', () => {
       at: START_AT + 1 + GAME_RULES.reversalWindowMs,
     });
     expect(state.status).toBe('completed');
-    expect(state.outcome).toBe('winner');
-    expect(state.winnerParticipantId).toBe(second.participantId);
+    expect(state.outcome).toBe('no-winner');
+    expect(state.winningSide).toBe('zombies');
+    expect(state.winnerParticipantId).toBeNull();
     const firstSequence = state.participants.find(
       ({ participantId }) => participantId === first.participantId,
     )?.conversionSequence;

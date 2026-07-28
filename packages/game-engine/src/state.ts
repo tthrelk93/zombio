@@ -1,6 +1,6 @@
 import type { ParticipantState } from '@zombio/contracts';
 
-import { assertIdentifier } from './rules';
+import { GAME_RULES, assertIdentifier } from './rules';
 import {
   GAME_RULE_VERSION,
   type ParticipantSeed,
@@ -11,10 +11,16 @@ import {
 export interface CreateRoundInput {
   readonly roundId: string;
   readonly participants: readonly ParticipantSeed[];
+  readonly safetyEndsAt?: number | null;
 }
 
 export function createRound(input: CreateRoundInput): RoundSnapshot {
   assertIdentifier(input.roundId, 'Round ID');
+  if (input.safetyEndsAt !== undefined && input.safetyEndsAt !== null) {
+    if (!Number.isSafeInteger(input.safetyEndsAt) || input.safetyEndsAt < 0) {
+      throw new TypeError('Safety deadline must be a non-negative safe integer instant');
+    }
+  }
   const participantIds = new Set<string>();
   const playerIds = new Set<string>();
   const participants = input.participants.map(
@@ -53,10 +59,17 @@ export function createRound(input: CreateRoundInput): RoundSnapshot {
     endedAt: null,
     selectionSeed: null,
     initialZombieParticipantId: null,
+    safetyEndsAt: input.safetyEndsAt ?? null,
+    finalStandStartedAt: null,
+    finalStandEndsAt: null,
+    finalStandSurvivorParticipantId: null,
+    finalStandSurvivorPlayerId: null,
     participants,
     infections: [],
     winnerParticipantId: null,
     winnerPlayerId: null,
+    winningSide: null,
+    conclusionReason: null,
     outcome: null,
     revision: 0,
     lastEventAt: null,
@@ -152,31 +165,71 @@ export function assertRoundInvariants(state: RoundSnapshot): void {
     ) {
       throw new Error('Started round must contain exactly one initial zombie');
     }
+    if (state.safetyEndsAt === null || state.safetyEndsAt <= state.startedAt) {
+      throw new Error('Started round requires a safety deadline after its start');
+    }
+  }
+
+  const finalStandFields = [
+    state.finalStandStartedAt,
+    state.finalStandEndsAt,
+    state.finalStandSurvivorParticipantId,
+    state.finalStandSurvivorPlayerId,
+  ];
+  const hasFinalStand = finalStandFields.every((value) => value !== null);
+  if (!hasFinalStand && finalStandFields.some((value) => value !== null)) {
+    throw new Error('Final-stand state must be populated atomically');
+  }
+  if (hasFinalStand) {
+    if (
+      state.finalStandStartedAt === null ||
+      state.finalStandEndsAt === null ||
+      state.finalStandSurvivorParticipantId === null ||
+      state.finalStandSurvivorPlayerId === null ||
+      state.finalStandEndsAt - state.finalStandStartedAt !== GAME_RULES.finalStandDurationMs
+    ) {
+      throw new Error('Final-stand deadline must remain locked to thirty minutes');
+    }
+    const survivor = state.participants.find(
+      ({ participantId }) => participantId === state.finalStandSurvivorParticipantId,
+    );
+    if (survivor === undefined || survivor.playerId !== state.finalStandSurvivorPlayerId) {
+      throw new Error('Final-stand survivor must reference a round participant');
+    }
   }
 
   if (state.status === 'completed') {
-    if (state.endedAt === null || state.outcome === null) {
+    if (state.endedAt === null || state.outcome === null || state.conclusionReason === null) {
       throw new Error('Completed round requires an outcome and end time');
     }
-    if (state.outcome === 'winner') {
+    if (state.winningSide === 'humans') {
       const winner = state.participants.find(
         ({ participantId }) => participantId === state.winnerParticipantId,
       );
       if (
         winner === undefined ||
         winner.playerId !== state.winnerPlayerId ||
-        winner.conversionSequence === null ||
+        winner.participantId !== state.finalStandSurvivorParticipantId ||
         winner.forfeitedAt !== null
       ) {
-        throw new Error('Winner must be an eligible converted participant');
+        throw new Error('Human winner must be the eligible locked final-stand survivor');
       }
-    } else if (state.winnerParticipantId !== null || state.winnerPlayerId !== null) {
-      throw new Error('No-winner outcome cannot name a winner');
+      if (state.outcome !== 'winner' || state.conclusionReason !== 'final_stand') {
+        throw new Error('A human win must result from the final stand');
+      }
+    } else if (
+      state.outcome !== 'no-winner' ||
+      state.winnerParticipantId !== null ||
+      state.winnerPlayerId !== null
+    ) {
+      throw new Error('Non-human outcomes cannot name an individual winner');
     }
   } else if (
     state.outcome !== null ||
     state.winnerParticipantId !== null ||
-    state.winnerPlayerId !== null
+    state.winnerPlayerId !== null ||
+    state.winningSide !== null ||
+    state.conclusionReason !== null
   ) {
     throw new Error('Only a completed round can have an outcome');
   }

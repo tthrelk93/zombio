@@ -26,8 +26,10 @@ export function selectInitialZombie(
   seed: number,
 ): string {
   assertSeed(seed);
-  if (participants.length < 2) {
-    throw new RangeError('Initial zombie selection requires at least two participants');
+  if (participants.length < GAME_RULES.minimumEligibleParticipants) {
+    throw new RangeError(
+      `Initial zombie selection requires at least ${GAME_RULES.minimumEligibleParticipants} participants`,
+    );
   }
   const ordered = [...participants].sort(compareStableParticipant);
   const selected = ordered[Math.floor(seededFraction(seed) * ordered.length)];
