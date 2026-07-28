@@ -11,6 +11,25 @@ analytics system needs another player's coordinates.
 Repository controls do not certify legal compliance. Counsel and a fresh
 Apple and Google platform review are required before broader distribution.
 
+## Production deployment boundary
+
+The office-pilot declaration targets one Oregon API and paid PostgreSQL with
+PITR. Raw location and runtime coordination use separate private Redis
+services. Both Redis services are diskless, disable AOF and snapshots, and use
+separate credentials. A production-only command router enforces the known key
+prefix boundary because the shared API composition still accepts one Redis
+connection.
+
+Migrations run in Render's pre-deploy phase with the database owner URL. The
+API process removes that URL and connects as `zombio_app`; startup explicitly
+sets `runMigrations: false`. Deletion and audit-retention schedules use separate
+login roles with only their required function execution.
+
+All services have automatic deployment disabled. Provider state, PITR, EAS
+builds, physical-device checks, distribution, and release approval are proved
+through commit-bound records stored outside source control. The declaration is
+not evidence that a provider resource exists or matches it.
+
 ## Data flow
 
 1. The app presents the ZombIO disclosure and obtains affirmative consent.

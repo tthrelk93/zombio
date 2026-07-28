@@ -18,7 +18,7 @@ Chrome. Install the exact lockfile before starting services:
 
 ```sh
 pnpm install --frozen-lockfile --prefer-offline
-docker compose up -d postgres redis local-tls
+docker compose up -d postgres redis runtime-redis local-tls
 ```
 
 Run these processes in separate terminals:
@@ -102,9 +102,11 @@ open.
 The broader game concept and unresolved product decisions remain in
 [`docs/product-spec.md`](docs/product-spec.md).
 
-## Open production retention gate
+## Production operations gate
 
 PostgreSQL contains the exact 30-day `purge_expired_security_audits()`
-function. Production scheduling of that function remains an open gate. This
-repository does not add a scheduler, deployment credential, or allowed
-retention lag for that gate.
+function. The production declaration schedules it through the restricted
+`zombio_audit_retention` identity. Deployment remains gated until an operator
+verifies the Render service, paid PostgreSQL PITR state, cron result, and
+redacted rollout records described in
+[`docs/office-pilot/operations`](docs/office-pilot/operations/README.md).
