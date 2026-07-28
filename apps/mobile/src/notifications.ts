@@ -1,7 +1,8 @@
-import { PushPayloadSchema, type PushPayload } from '@zombio/contracts';
+import { OfficePilotPushPayloadSchema, type OfficePilotPushPayload } from '@zombio/contracts';
 
 import { type ApiClient } from './api';
 import { type SessionStore } from './auth/session-store';
+import { configuredEasProjectId } from './config';
 import type { MobilePlatformPorts } from './platform/ports';
 import { getMobilePlatformPorts } from './platform/runtime';
 
@@ -36,7 +37,7 @@ export async function registerPushDevice(
     return { granted: false, reason: 'permission' };
   }
 
-  const pushToken = await ports.notifications.getDevicePushToken();
+  const pushToken = await ports.notifications.getExpoPushToken(configuredEasProjectId());
   const resolved = Intl.DateTimeFormat().resolvedOptions();
   await api.registerDevice({
     deviceId: await sessions.deviceId(),
@@ -50,11 +51,11 @@ export async function registerPushDevice(
 }
 
 export function observePushPayloads(
-  onPayload: (payload: PushPayload) => void,
+  onPayload: (payload: OfficePilotPushPayload) => void,
   ports: MobilePlatformPorts = getMobilePlatformPorts(),
 ): () => void {
   const handleData = (data: unknown) => {
-    const parsed = PushPayloadSchema.safeParse(data);
+    const parsed = OfficePilotPushPayloadSchema.safeParse(data);
     if (parsed.success) {
       onPayload(parsed.data);
     }

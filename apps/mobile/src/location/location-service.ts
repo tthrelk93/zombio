@@ -10,64 +10,27 @@ import {
 
 export const LOCATION_TASK_NAME = 'zombio-active-round-location-v1';
 
-const TRACKING_CONFIG_KEY = 'zombio.location.tracking.v1';
-const PENDING_SAMPLES_KEY = 'zombio.location.pending.v1';
 const LAST_STOP_REASON_KEY = 'zombio.location.last-stop.v1';
 
 export type TrackingStopReason =
+  | 'app-restarted'
   | 'blocked'
   | 'consent-withdrawn'
   | 'deletion'
   | 'forfeit'
   | 'logout'
+  | 'manual'
   | 'permission-denied'
   | 'round-ended';
 
-interface TrackingConfig {
-  readonly consent: true;
-  readonly nextSequence: number;
+interface ActiveTrackingSession {
   readonly roundId: string;
+  nextSequence: number;
+  pending: LocationSample[];
 }
 
 interface LocationTaskData {
   readonly locations?: readonly LocationReading[];
-}
-
-function parseTrackingConfig(value: string | null): TrackingConfig | null {
-  if (!value) {
-    return null;
-  }
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      'consent' in parsed &&
-      parsed.consent === true &&
-      'roundId' in parsed &&
-      typeof parsed.roundId === 'string' &&
-      'nextSequence' in parsed &&
-      typeof parsed.nextSequence === 'number'
-    ) {
-      return parsed as TrackingConfig;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-async function readPendingSamples(ports: MobilePlatformPorts): Promise<LocationSample[]> {
-  const encoded = await ports.storage.getItem(PENDING_SAMPLES_KEY);
-  if (!encoded) {
-    return [];
-  }
-  try {
-    const parsed: unknown = JSON.parse(encoded);
-    return Array.isArray(parsed) ? (parsed as LocationSample[]) : [];
-  } catch {
-    return [];
-  }
 }
 
 export function toLocationSample(
@@ -87,52 +50,13 @@ export function toLocationSample(
   };
 }
 
-async function processLocations(
-  ports: MobilePlatformPorts,
-  apiFactory: () => ApiClient,
-  locations: readonly LocationReading[],
-): Promise<void> {
-  const config = parseTrackingConfig(await ports.storage.getItem(TRACKING_CONFIG_KEY));
-  if (!config || locations.length === 0) {
-    return;
-  }
-
-  const pending = await readPendingSamples(ports);
-  const isBackground = ports.lifecycle.currentState !== 'active';
-  const additions = locations.map((location, index) =>
-    toLocationSample(location, config.nextSequence + index, isBackground),
-  );
-  const updatedConfig: TrackingConfig = {
-    ...config,
-    nextSequence: config.nextSequence + additions.length,
-  };
-  const queued = [...pending, ...additions].sort((left, right) => left.sequence - right.sequence);
-  await ports.storage.multiSet([
-    [TRACKING_CONFIG_KEY, JSON.stringify(updatedConfig)],
-    [PENDING_SAMPLES_KEY, JSON.stringify(queued)],
-  ]);
-
-  const ready = takeReadyBatch(queued);
-  if (!ready) {
-    return;
-  }
-
-  const currentConfig = parseTrackingConfig(await ports.storage.getItem(TRACKING_CONFIG_KEY));
-  if (!currentConfig || currentConfig.roundId !== config.roundId) {
-    return;
-  }
-
-  const api = apiFactory();
-  await api.uploadLocationBatch(config.roundId, ready.batch);
-  await ports.storage.setItem(PENDING_SAMPLES_KEY, JSON.stringify(ready.remaining));
-}
-
 export interface LocationPermissionResult {
   readonly granted: boolean;
   readonly reason: 'background' | 'foreground' | 'services' | null;
 }
 
 export class LocationController {
+  private activeSession: ActiveTrackingSession | null = null;
   private processing: Promise<void> = Promise.resolve();
 
   constructor(
@@ -143,14 +67,48 @@ export class LocationController {
     if (!ports.tasks.isTaskDefined(LOCATION_TASK_NAME)) {
       ports.tasks.defineTask(LOCATION_TASK_NAME, async ({ data, error }) => {
         if (error) {
+          this.dropPendingSamples();
           return;
         }
         const taskData = data as LocationTaskData | undefined;
         this.processing = this.processing
           .catch(() => undefined)
-          .then(() => processLocations(this.ports, this.apiFactory, taskData?.locations ?? []));
+          .then(() => this.processLocations(taskData?.locations ?? []));
         await this.processing;
       });
+    }
+  }
+
+  private async processLocations(locations: readonly LocationReading[]): Promise<void> {
+    const session = this.activeSession;
+    if (!session || locations.length === 0) {
+      return;
+    }
+
+    const isBackground = this.ports.lifecycle.currentState !== 'active';
+    const additions = locations.map((location, index) =>
+      toLocationSample(location, session.nextSequence + index, isBackground),
+    );
+    session.nextSequence += additions.length;
+    session.pending.push(...additions);
+
+    let ready = takeReadyBatch(session.pending);
+    while (ready && this.activeSession === session) {
+      // Remove the batch before upload. A failed request drops raw coordinates instead of
+      // retaining or persisting a retry queue.
+      session.pending = [...ready.remaining];
+      try {
+        await this.apiFactory().uploadLocationBatch(session.roundId, ready.batch);
+      } catch {
+        // The server will receive a later fresh batch if tracking remains active.
+      }
+      ready = takeReadyBatch(session.pending);
+    }
+  }
+
+  private dropPendingSamples(): void {
+    if (this.activeSession) {
+      this.activeSession.pending = [];
     }
   }
 
@@ -179,14 +137,14 @@ export class LocationController {
       return permission;
     }
 
-    const config: TrackingConfig = { consent: true, nextSequence: 0, roundId };
-    await this.ports.storage.multiSet([
-      [TRACKING_CONFIG_KEY, JSON.stringify(config)],
-      [PENDING_SAMPLES_KEY, '[]'],
-    ]);
+    if (await this.ports.location.hasStartedUpdates(LOCATION_TASK_NAME)) {
+      await this.ports.location.stopUpdates(LOCATION_TASK_NAME);
+    }
 
-    if (!(await this.ports.location.hasStartedUpdates(LOCATION_TASK_NAME))) {
-      const taskOptions = {
+    const session: ActiveTrackingSession = { nextSequence: 0, pending: [], roundId };
+    this.activeSession = session;
+    try {
+      await this.ports.location.startUpdates(LOCATION_TASK_NAME, {
         accuracy: this.ports.location.highAccuracy,
         activityType: this.ports.location.otherActivityType,
         deferredUpdatesDistance: 0,
@@ -199,20 +157,33 @@ export class LocationController {
           ? {
               foregroundService: {
                 killServiceOnDestroy: true,
-                notificationBody: 'Location is used only while you participate in an active round.',
+                notificationBody:
+                  'Location is used only while you explicitly track an active round.',
                 notificationColor: '#9DF79C',
-                notificationTitle: 'ZombIO round active',
+                notificationTitle: 'ZombIO tracking active',
               },
             }
           : {}),
-      };
-      await this.ports.location.startUpdates(LOCATION_TASK_NAME, taskOptions);
+      });
+      return permission;
+    } catch (error) {
+      if (this.activeSession === session) {
+        this.activeSession = null;
+      }
+      throw error;
     }
-    return permission;
+  }
+
+  async ensureInactiveAfterColdStart(): Promise<void> {
+    this.activeSession = null;
+    if (await this.ports.location.hasStartedUpdates(LOCATION_TASK_NAME)) {
+      await this.ports.location.stopUpdates(LOCATION_TASK_NAME);
+    }
+    await this.ports.storage.setItem(LAST_STOP_REASON_KEY, 'app-restarted');
   }
 
   async stop(reason: TrackingStopReason): Promise<void> {
-    await this.ports.storage.multiRemove([TRACKING_CONFIG_KEY, PENDING_SAMPLES_KEY]);
+    this.activeSession = null;
     await this.ports.storage.setItem(LAST_STOP_REASON_KEY, reason);
     if (await this.ports.location.hasStartedUpdates(LOCATION_TASK_NAME)) {
       await this.ports.location.stopUpdates(LOCATION_TASK_NAME);
@@ -220,13 +191,19 @@ export class LocationController {
   }
 
   async isTracking(roundId?: string): Promise<boolean> {
-    const config = parseTrackingConfig(await this.ports.storage.getItem(TRACKING_CONFIG_KEY));
-    return config !== null && (roundId === undefined || config.roundId === roundId);
+    const session = this.activeSession;
+    return session !== null && (roundId === undefined || session.roundId === roundId);
+  }
+
+  pendingSampleCount(): number {
+    return this.activeSession?.pending.length ?? 0;
   }
 }
 
-const defaultLocationController = new LocationController();
+let defaultLocationController: LocationController | null =
+  process.env.NODE_ENV === 'test' ? null : new LocationController();
 
 export function getDefaultLocationController(): LocationController {
+  defaultLocationController ??= new LocationController();
   return defaultLocationController;
 }

@@ -11,6 +11,7 @@ import {
   EMPTY_LIVE_ROUND,
   hasRevisionGap,
   parseInviteRoundId,
+  parsePendingInviteLink,
   parseRoundInvite,
   remainingSeconds,
   roundOutcome,
@@ -149,6 +150,35 @@ describe('invite and identifiers', () => {
       inviteCode: 'private-invite-code-0001',
       roundId: ROUND_ID,
     });
+  });
+
+  it('reads a general invite from a URL fragment without putting it in query parameters', () => {
+    expect(
+      parsePendingInviteLink('https://www.example.test/join#office-pilot-invite-code-0001'),
+    ).toEqual({
+      inviteCode: 'office-pilot-invite-code-0001',
+      roundId: null,
+    });
+  });
+
+  it('applies the final-stand server deadline without deriving a client deadline', () => {
+    const live = applyServerMessage(
+      { ...EMPTY_LIVE_ROUND, roundState: roundState() },
+      {
+        eventId: '00000001-0000-4000-8000-000000000099',
+        occurredAt: '2026-01-01T00:05:00.000Z',
+        type: 'round.final_stand_started',
+        version: 1,
+        roundId: ROUND_ID,
+        survivorPlayerId: PLAYER_ID,
+        finalStandStartedAt: '2026-01-01T00:05:00.000Z',
+        finalStandEndsAt: '2026-01-01T00:35:00.000Z',
+        safetyEndsAt: '2026-01-01T08:00:00.000Z',
+        revision: 5,
+      },
+    );
+    expect(live.finalStand?.endsAt).toBe('2026-01-01T00:35:00.000Z');
+    expect(live.roundState?.round.finalStandEndsAt).toBe('2026-01-01T00:35:00.000Z');
   });
 
   it('creates RFC 4122-shaped identifiers for devices and idempotency inputs', () => {

@@ -93,7 +93,8 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
   const [displayName, setDisplayName] = useState('');
   const [eligibilityInputKey, setEligibilityInputKey] = useState(0);
   const [confirmsAdult, setConfirmsAdult] = useState(false);
-  const [consent, setConsent] = useState(false);
+  const [legalAccepted, setLegalAccepted] = useState(false);
+  const [locationAccepted, setLocationAccepted] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const verifyDateOfBirth = async (dateOfBirth: string) => {
@@ -120,8 +121,8 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
         setFormError('Use a display name of at least 2 characters and a password of at least 12.');
         return;
       }
-      if (!consent) {
-        setFormError('Read and accept the location disclosure before creating an account.');
+      if (!legalAccepted) {
+        setFormError('Accept the current terms and privacy policy before creating an account.');
         return;
       }
       if (!client.adultEligibilityReady || !confirmsAdult) {
@@ -129,6 +130,8 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
         return;
       }
       await client.register({
+        acceptsLegal: legalAccepted,
+        acceptsLocation: locationAccepted,
         displayName: displayName.trim(),
         email: email.trim(),
         password,
@@ -213,7 +216,28 @@ function AuthScreen({ client }: { readonly client: PlayerClientModel }) {
           secureTextEntry
           value={password}
         />
-        {mode === 'register' ? <Disclosure accepted={consent} onChange={setConsent} /> : null}
+        {mode === 'register' ? (
+          <>
+            <View style={styles.switchRow}>
+              <View style={styles.flexOne}>
+                <Text style={styles.switchTitle}>Accept terms and privacy policy</Text>
+                <Text style={styles.switchBody}>
+                  Versions {client.runtimeConfiguration?.termsVersion ?? 'unavailable'} and{' '}
+                  {client.runtimeConfiguration?.privacyVersion ?? 'unavailable'} apply to this
+                  pilot. Location consent is separate and optional during account creation.
+                  {'\n'}Terms: {client.runtimeConfiguration?.termsUrl ?? 'unavailable'}
+                  {'\n'}Privacy: {client.runtimeConfiguration?.privacyUrl ?? 'unavailable'}
+                </Text>
+              </View>
+              <Switch
+                accessibilityLabel="Accept terms and privacy policy"
+                onValueChange={setLegalAccepted}
+                value={legalAccepted}
+              />
+            </View>
+            <Disclosure accepted={locationAccepted} onChange={setLocationAccepted} />
+          </>
+        ) : null}
         {(formError ?? client.errorMessage) ? (
           <Text accessibilityRole="alert" style={styles.errorText}>
             {formError ?? client.errorMessage}
@@ -254,8 +278,15 @@ function HomeScreen({
     if (!disclosureAccepted) {
       return;
     }
-    await client.joinRound(roundId.trim());
-    openPage('round');
+    if (!client.locationConsent) {
+      const accepted = await client.enableLocationConsent();
+      if (!accepted) {
+        return;
+      }
+    }
+    if (await client.joinRound(roundId.trim())) {
+      openPage('round');
+    }
   };
 
   return (
@@ -263,8 +294,8 @@ function HomeScreen({
       <Text style={styles.eyebrow}>PLAYER HOME</Text>
       <Text style={styles.screenTitle}>Rounds</Text>
       <Text style={styles.screenIntro}>
-        Joining an active round starts privacy-limited location collection after device permission
-        is granted.
+        Joining never starts location collection. Open the active round and choose Start tracking
+        when you are ready.
       </Text>
 
       {!client.pushEnabled ? (
@@ -331,7 +362,7 @@ function HomeScreen({
                 />
                 <ActionButton
                   disabled={!disclosureAccepted}
-                  label={round.status === 'active' ? 'Join & start location' : 'Join round'}
+                  label={round.status === 'active' ? 'Join active round' : 'Join round'}
                   onPress={() => void join(round.id)}
                 />
               </>
@@ -355,6 +386,10 @@ function RoundScreen({
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+    client.setRoundScreenActive(true);
+    return () => client.setRoundScreenActive(false);
+  }, [client.setRoundScreenActive]);
 
   const state = client.liveRound.roundState;
   if (!state) {
@@ -368,6 +403,9 @@ function RoundScreen({
   const eligibility = eligibilityFor(client.liveRound, now);
   const seconds = remainingSeconds(eligibility.countdownEndsAt, now);
   const outcome = roundOutcome(state);
+  const finalStandEndsAt =
+    state.round.finalStandEndsAt ?? client.liveRound.finalStand?.endsAt ?? null;
+  const finalStandSeconds = remainingSeconds(finalStandEndsAt, now);
 
   return (
     <ScreenScroll>
@@ -379,7 +417,19 @@ function RoundScreen({
         <ConnectionPill state={client.connectionState} />
       </View>
 
-      {outcome !== 'ongoing' ? <OutcomeCard outcome={outcome} /> : null}
+      {outcome !== 'ongoing' ? <OutcomeCard outcome={outcome} state={state} /> : null}
+
+      {state.round.finalStandStartedAt || client.liveRound.finalStand ? (
+        <View style={styles.finalStandCard} testID="final-stand">
+          <Text style={styles.roleLabel}>FINAL STAND</Text>
+          <Text style={styles.cardTitle}>One survivor remains</Text>
+          <Text style={styles.cardBody}>
+            The server deadline decides the round. Pending infections keep their full reversal
+            window.
+          </Text>
+          {finalStandSeconds !== null ? <Countdown seconds={finalStandSeconds} /> : null}
+        </View>
+      ) : null}
 
       <View style={styles.roleCard} testID="role-card">
         <Text style={styles.roleLabel}>YOUR ROLE</Text>
@@ -405,11 +455,38 @@ function RoundScreen({
         <ActionButton label="Infect eligible survivor" onPress={() => void client.infect()} />
       ) : null}
 
+      {state.round.status === 'active' && state.self ? (
+        client.locationTracking ? (
+          <DangerButton label="Stop tracking" onPress={() => void client.stopTracking()} />
+        ) : (
+          <Card>
+            <Text style={styles.cardTitle}>Start or resume this round</Text>
+            <Text style={styles.cardBody}>
+              Tracking is off. Starting is always a deliberate action; reopening the app, restoring
+              permission, or receiving a notification cannot start it.
+            </Text>
+            <Disclosure
+              accepted={client.locationConsent}
+              onChange={(accepted) => {
+                if (accepted) {
+                  void client.enableLocationConsent();
+                }
+              }}
+            />
+            <ActionButton
+              disabled={!client.locationConsent}
+              label="Start / resume tracking"
+              onPress={() => void client.startOrResumeTracking()}
+            />
+          </Card>
+        )
+      ) : null}
+
       <Card>
         <Text style={styles.cardTitle}>Location boundary</Text>
         <Text style={styles.cardBody}>
-          While this active-round task is permitted, the app collects three samples over 10 seconds
-          and sends them in sequence. Raw positions are transient and never shown here.
+          While tracking is active, the app collects three samples over 10 seconds and sends them in
+          sequence. Unsent coordinates stay only in memory and are dropped if an upload fails.
         </Text>
         <Text style={styles.cardMeta}>
           Tracking stops on round end, forfeit, block, logout, account deletion, or consent
@@ -534,6 +611,17 @@ function AccountScreen({
         )}
       </Card>
 
+      {client.runtimeConfiguration ? (
+        <Card>
+          <Text style={styles.cardTitle}>Pilot policy</Text>
+          <Text style={styles.cardBody}>
+            Privacy: {client.runtimeConfiguration.privacyUrl}
+            {'\n'}Deletion: {client.runtimeConfiguration.deletionUrl}
+            {'\n'}Safety: {client.runtimeConfiguration.safetyUrl}
+          </Text>
+        </Card>
+      ) : null}
+
       <SecondaryButton label="Sign out" onPress={() => void client.logOut()} />
 
       <View style={styles.dangerZone}>
@@ -577,9 +665,11 @@ function Disclosure({
       <View style={styles.flexOne}>
         <Text style={styles.disclosureTitle}>Active-round location disclosure</Text>
         <Text style={styles.disclosureBody}>
-          ZombIO uses foreground and background location only while you participate in an active
-          round. It uploads ordered samples for server-side proximity decisions and shows no player
-          map.
+          ZombIO collects precise location data for nearby-player alerts and infection events while
+          you explicitly track an active round, including when the app is closed or not in use.
+          Coordinates are sent to ZombIO, deleted when tracking stops, and expire within five
+          minutes. Other players do not see them. We do not sell or use this data for advertising or
+          analytics. You can stop in the app or in device settings.
         </Text>
       </View>
       <Switch
@@ -591,13 +681,29 @@ function Disclosure({
   );
 }
 
-function OutcomeCard({ outcome }: { readonly outcome: ReturnType<typeof roundOutcome> }) {
+function OutcomeCard({
+  outcome,
+  state,
+}: {
+  readonly outcome: ReturnType<typeof roundOutcome>;
+  readonly state: NonNullable<PlayerClientModel['liveRound']['roundState']>;
+}) {
   const content =
     outcome === 'winner'
-      ? { title: 'You won the round', body: 'You were the last survivor to become infected.' }
-      : outcome === 'no-winner'
-        ? { title: 'Round ended with no winner', body: 'The server did not name a winning player.' }
-        : { title: 'Round complete', body: 'Every survivor was infected before you won.' };
+      ? {
+          title: 'You won the final stand',
+          body: 'You remained human through the server deadline.',
+        }
+      : state.round.winningSide === 'humans'
+        ? { title: 'Humans won', body: 'The final survivor held through the server deadline.' }
+        : state.round.winningSide === 'zombies'
+          ? { title: 'Zombies won', body: 'No human survivor remained when the round ended.' }
+          : outcome === 'no-winner'
+            ? {
+                title: 'Round ended with no winner',
+                body: 'The server did not name a winning player.',
+              }
+            : { title: 'Round complete', body: 'The server recorded the final outcome.' };
   return (
     <View style={styles.outcomeCard} testID="round-outcome">
       <Text style={styles.outcomeTitle}>{content.title}</Text>
@@ -928,6 +1034,14 @@ const styles = StyleSheet.create({
   eyebrow: { color: '#77C983', fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
   field: { gap: 7 },
   fieldLabel: { color: '#C5D0C8', fontSize: 13, fontWeight: '600', marginTop: 4 },
+  finalStandCard: {
+    backgroundColor: '#2B3D18',
+    borderColor: '#9DBF52',
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 8,
+    padding: 18,
+  },
   flexOne: { flex: 1 },
   header: {
     alignItems: 'center',
