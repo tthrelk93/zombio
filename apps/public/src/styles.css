@@ -1,0 +1,133 @@
+:root {
+  color: #1c211d;
+  background: #edf1e8;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-synthesis: none;
+  line-height: 1.6;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: #245b43;
+}
+
+.site-header,
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: 1rem clamp(1rem, 5vw, 4rem);
+  background: #f8faf5;
+  border-bottom: 1px solid #cfd8ca;
+}
+
+.brand {
+  color: #17251c;
+  font-size: 1.35rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+nav,
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+main {
+  width: min(760px, calc(100% - 2rem));
+  min-height: calc(100vh - 170px);
+  margin: 0 auto;
+  padding: 4rem 0;
+}
+
+.hero,
+.policy-card {
+  padding: clamp(1.5rem, 5vw, 3.25rem);
+  background: #fff;
+  border: 1px solid #cfd8ca;
+  border-radius: 1rem;
+  box-shadow: 0 18px 55px rgb(28 52 37 / 10%);
+}
+
+h1 {
+  max-width: 18ch;
+  margin-top: 0;
+  font-size: clamp(2rem, 7vw, 3.75rem);
+  line-height: 1.03;
+  letter-spacing: -0.035em;
+}
+
+h2 {
+  margin-top: 2rem;
+  line-height: 1.2;
+}
+
+.eyebrow,
+.effective-date {
+  color: #526357;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.primary-link,
+button {
+  display: inline-block;
+  padding: 0.7rem 1rem;
+  color: white;
+  background: #245b43;
+  border: 0;
+  border-radius: 0.45rem;
+  font: inherit;
+  font-weight: 700;
+}
+
+form {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.5rem 0;
+}
+
+input {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #849488;
+  border-radius: 0.4rem;
+  font: inherit;
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
+.error {
+  color: #8a1d1d;
+}
+
+footer {
+  justify-content: center;
+  border-top: 1px solid #cfd8ca;
+  border-bottom: 0;
+}
+
+@media (max-width: 640px) {
+  .site-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  main {
+    padding: 2rem 0;
+  }
+}
