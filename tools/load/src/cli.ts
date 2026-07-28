@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 
 import { LOAD_CLI_HELP, parseSimulationConfig } from './config';
+import { writeLoadOperationalFailure } from './operational-events';
 import { formatJsonReport, formatTextReport } from './report';
 import { runSimulation } from './simulator';
 
@@ -16,9 +17,9 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     process.stdout.write(`${formatTextReport(report)}\n\nMachine-readable report:\n`);
     process.stdout.write(`${formatJsonReport(report)}\n`);
     return report.status === 'passed' ? 0 : 1;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`Load simulation failed: ${message}\n\n${LOAD_CLI_HELP}\n`);
+  } catch {
+    writeLoadOperationalFailure('simulation-load');
+    process.stderr.write(`${LOAD_CLI_HELP}\n`);
     return 1;
   }
 }

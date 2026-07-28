@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { GameRuntimeMutation } from '../modules/game';
+
 import {
   GameDeadlineRecovery,
   GameTimerWorker,
@@ -61,5 +63,40 @@ describe('game runtime timers', () => {
       commandId: `timer:state-transition:${deadline.roundId}:${deadline.dueAt.getTime()}`,
       now: new Date('2026-07-27T18:03:00.000Z'),
     });
+  });
+
+  it('retries a committed duplicate until required cleanup succeeds', async () => {
+    const deadline: GameDeadline = {
+      kind: 'state-transition',
+      roundId: '10000000-0000-4000-8000-000000000001',
+      dueAt: new Date('2026-07-27T18:02:00.000Z'),
+    };
+    const queued = [deadline];
+    const timers = {
+      schedule: vi.fn(async (value: GameDeadline) => {
+        queued.push(value);
+      }),
+      claimDue: vi.fn(async () => queued.splice(0)),
+    };
+    const mutation = {
+      kind: 'duplicate' as const,
+      rejectionReason: null,
+      events: [],
+      state: null,
+    };
+    const afterMutation = vi
+      .fn<(value: GameRuntimeMutation) => Promise<void>>()
+      .mockRejectedValueOnce(new Error('transient Redis failure'))
+      .mockResolvedValue(undefined);
+    const repository = {
+      startRound: vi.fn(),
+      advanceTime: vi.fn(async () => mutation),
+      listPendingDeadlines: vi.fn(async () => []),
+    };
+    const worker = new GameTimerWorker({ repository, timers, afterMutation });
+
+    await expect(worker.runOnce(deadline.dueAt, 10)).rejects.toThrow('transient Redis failure');
+    await expect(worker.runOnce(deadline.dueAt, 10)).resolves.toBe(1);
+    expect(afterMutation).toHaveBeenCalledTimes(2);
   });
 });

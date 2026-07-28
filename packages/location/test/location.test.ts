@@ -71,6 +71,15 @@ class TestLocationStore implements TransientLocationStore {
       }
     }
   }
+
+  async deleteRound(roundId: string, playerId: string): Promise<void> {
+    for (let index = this.samples.length - 1; index >= 0; index -= 1) {
+      const value = this.samples[index];
+      if (value?.roundId === roundId && value.playerId === playerId) {
+        this.samples.splice(index, 1);
+      }
+    }
+  }
 }
 
 describe('time-aligned proximity verification', () => {

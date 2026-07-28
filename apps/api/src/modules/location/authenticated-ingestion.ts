@@ -41,6 +41,7 @@ export interface LocationSubmissionReceipt {
 }
 
 export interface LocationAccessPort {
+  deleteTransientLocation(roundId: string, playerId: string): Promise<void>;
   isActiveParticipant(roundId: string, playerId: string): Promise<boolean>;
   maySimulate(serviceId: string, roundId: string): Promise<boolean>;
 }
@@ -95,6 +96,10 @@ export class AuthenticatedLocationIngestionService {
       isBackground: submission.body.isBackground,
     };
     const receipt = await this.ingestion.ingest(sample);
+    if (!(await this.access.isActiveParticipant(roundId, subjectPlayerId))) {
+      await this.access.deleteTransientLocation(roundId, subjectPlayerId);
+      throw new LocationAccessError('PARTICIPANT_NOT_FOUND');
+    }
     return {
       accepted: true,
       sequence: receipt.sequence,

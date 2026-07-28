@@ -30,6 +30,11 @@ export interface RedisLocationClient {
   }): AsyncIterable<string | readonly string[]>;
 }
 
+export interface TransientLocationRecord {
+  readonly playerId: string;
+  readonly roundId: string;
+}
+
 function keyPart(value: string): string {
   return encodeURIComponent(value);
 }
@@ -107,6 +112,30 @@ export class RedisTransientLocationStore implements TransientLocationStore {
     return `${this.prefix}:${keyPart(roundId)}:${keyPart(playerId)}`;
   }
 
+  private record(key: string): TransientLocationRecord | null {
+    const prefix = `${this.prefix}:`;
+    if (!key.startsWith(prefix)) return null;
+    const parts = key.slice(prefix.length).split(':');
+    if (parts.length !== 2 || parts[0] === undefined || parts[1] === undefined) return null;
+    try {
+      return { roundId: decodeURIComponent(parts[0]), playerId: decodeURIComponent(parts[1]) };
+    } catch {
+      return null;
+    }
+  }
+
+  private async keys(pattern: string): Promise<readonly string[]> {
+    if (this.client.scanIterator === undefined) {
+      throw new Error('Redis client must support scanIterator for location deletion');
+    }
+    const keys: string[] = [];
+    for await (const result of this.client.scanIterator({ MATCH: pattern, COUNT: 100 })) {
+      if (typeof result === 'string') keys.push(result);
+      else keys.push(...result);
+    }
+    return keys;
+  }
+
   async put(sample: RawLocationSample, ttlMs: number): Promise<void> {
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > LOCATION_POLICY.transientTtlMs) {
       throw new RangeError('Location TTL exceeds the raw-location privacy boundary');
@@ -138,24 +167,26 @@ export class RedisTransientLocationStore implements TransientLocationStore {
     return samples.slice(-limit).reverse();
   }
 
+  async deleteRound(roundId: string, playerId: string): Promise<void> {
+    await this.client.del(this.key(roundId, playerId));
+  }
+
   async deletePlayer(playerId: string): Promise<void> {
-    if (this.client.scanIterator === undefined) {
-      throw new Error('Redis client must support scanIterator for player deletion');
-    }
     const suffix = `:${keyPart(playerId)}`;
-    const keys: string[] = [];
-    for await (const result of this.client.scanIterator({
-      MATCH: `${this.prefix}:*${suffix}`,
-      COUNT: 100,
-    })) {
-      if (typeof result === 'string') {
-        keys.push(result);
-      } else {
-        keys.push(...result);
-      }
-    }
+    const keys = await this.keys(`${this.prefix}:*${suffix}`);
     if (keys.length > 0) {
       await this.client.del(keys);
     }
+  }
+
+  async reconcile(retain: (record: TransientLocationRecord) => Promise<boolean>): Promise<number> {
+    const keys = await this.keys(`${this.prefix}:*`);
+    const stale: string[] = [];
+    for (const key of keys) {
+      const record = this.record(key);
+      if (record === null || !(await retain(record))) stale.push(key);
+    }
+    if (stale.length > 0) await this.client.del(stale);
+    return stale.length;
   }
 }

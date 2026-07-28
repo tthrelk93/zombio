@@ -140,17 +140,23 @@ export interface RoundServiceOptions {
 export class RoundService {
   private readonly clock: Clock;
   private readonly consent: ConsentRequirement;
+  private readonly locationStops:
+    { readonly deleteRound: (roundId: string, playerId: string) => Promise<void> } | undefined;
   private readonly store: RoundStore;
 
   constructor(
     dependencies: {
       readonly clock: Clock;
       readonly store: RoundStore;
+      readonly locationStops?: {
+        readonly deleteRound: (roundId: string, playerId: string) => Promise<void>;
+      };
     },
     options: RoundServiceOptions,
   ) {
     this.clock = dependencies.clock;
     this.store = dependencies.store;
+    this.locationStops = dependencies.locationStops;
     this.consent = options.consent;
   }
 
@@ -290,6 +296,7 @@ export class RoundService {
     });
     switch (result.kind) {
       case 'forfeited':
+        await this.locationStops?.deleteRound(roundId, principal.playerId);
         return result.forfeit;
       case 'idempotency-conflict':
         throw new ApiModuleError(

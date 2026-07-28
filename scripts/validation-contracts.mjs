@@ -18,12 +18,12 @@ export const VALIDATION_CONTRACTS = {
     executable: 'pnpm',
   },
   'load-smoke': {
-    argv: ['--filter', '@zombio/load', 'run', 'smoke'],
+    argv: ['--filter', '@zombio/load', 'exec', 'tsx', 'src/service-cli.ts', 'smoke'],
     cwd: '.',
     executable: 'pnpm',
   },
   'load-benchmark': {
-    argv: ['--filter', '@zombio/load', 'run', 'benchmark'],
+    argv: ['--filter', '@zombio/load', 'exec', 'tsx', 'src/service-cli.ts', 'benchmark'],
     cwd: '.',
     executable: 'pnpm',
   },

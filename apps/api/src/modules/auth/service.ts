@@ -108,6 +108,8 @@ export class AuthService {
   private readonly consent: ConsentRequirement;
   private readonly passwords: PasswordHasher;
   private readonly policy: AuthorizationPolicy;
+  private readonly locationStops:
+    { readonly deleteAccount: (accountId: string) => Promise<void> } | undefined;
   private readonly refreshLifetimeMs: number;
   private readonly refreshTokens: RefreshTokenCodec;
   private readonly store: AuthStore;
@@ -120,6 +122,7 @@ export class AuthService {
       readonly refreshTokens: RefreshTokenCodec;
       readonly store: AuthStore;
       readonly policy?: AuthorizationPolicy;
+      readonly locationStops?: { readonly deleteAccount: (accountId: string) => Promise<void> };
     },
     options: AuthServiceOptions,
   ) {
@@ -128,6 +131,7 @@ export class AuthService {
     this.passwords = dependencies.passwords;
     this.refreshTokens = dependencies.refreshTokens;
     this.store = dependencies.store;
+    this.locationStops = dependencies.locationStops;
     this.policy = dependencies.policy ?? new AuthorizationPolicy();
     this.consent = options.consent;
     this.refreshLifetimeMs = options.refreshLifetimeMs ?? RETENTION.refreshSessionMs;
@@ -211,6 +215,7 @@ export class AuthService {
       requestId,
       sessionId: principal.sessionId,
     });
+    await this.locationStops?.deleteAccount(principal.accountId);
   }
 
   private async issueTokenSet(

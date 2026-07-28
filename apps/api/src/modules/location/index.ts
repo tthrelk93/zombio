@@ -9,6 +9,13 @@ export {
 } from './authenticated-ingestion';
 export { LocationComplianceService, type LocationComplianceSignalSink } from './compliance-service';
 export {
+  LocationDataPolicy,
+  PostgresLocationAuthority,
+  type LocationAuthority,
+  type LocationPolicyMutation,
+  type LocationPolicyStore,
+} from './location-data-policy';
+export {
   ProximityApplicationService,
   ProximityAuthorizationError,
   type ConsumedProximityCapability,

@@ -112,8 +112,9 @@ describe('RoundService', () => {
 
   it('records a forfeit against the authenticated participant', async () => {
     const store = roundStore();
+    const deleteRound = vi.fn(async () => undefined);
     const service = new RoundService(
-      { clock: new ManualClock(), store },
+      { clock: new ManualClock(), locationStops: { deleteRound }, store },
       { consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' } },
     );
 
@@ -128,6 +129,7 @@ describe('RoundService', () => {
     expect(store.forfeitRound).toHaveBeenCalledWith(
       expect.objectContaining({ accountId: ACCOUNT_ID, playerId: PLAYER_ID }),
     );
+    expect(deleteRound).toHaveBeenCalledWith(ROUND_ID, PLAYER_ID);
   });
 
   it('surfaces the transactional insufficient-player cancellation', async () => {

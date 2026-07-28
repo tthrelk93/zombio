@@ -101,3 +101,10 @@ open.
 
 The broader game concept and unresolved product decisions remain in
 [`docs/product-spec.md`](docs/product-spec.md).
+
+## Open production retention gate
+
+PostgreSQL contains the exact 30-day `purge_expired_security_audits()`
+function. Production scheduling of that function remains an open gate. This
+repository does not add a scheduler, deployment credential, or allowed
+retention lag for that gate.

@@ -43,6 +43,10 @@ export class AdminService {
       readonly access: AdministratorAccess;
       readonly clock: Clock;
       readonly store: AdminStore;
+      readonly locationStops?: {
+        readonly deletePlayer: (playerId: string) => Promise<void>;
+        readonly deleteRound: (roundId: string, playerId: string) => Promise<void>;
+      };
     },
   ) {}
 
@@ -155,7 +159,11 @@ export class AdminService {
       reportId: input.reportId ?? null,
       requestId,
     });
-    return receipt ?? resourceNotFound('The player or incident was not found');
+    const moderation = receipt ?? resourceNotFound('The player or incident was not found');
+    if (input.action === 'suspend') {
+      await this.dependencies.locationStops?.deletePlayer(playerId);
+    }
+    return moderation;
   }
 
   async forfeitPlayer(
@@ -178,6 +186,7 @@ export class AdminService {
     if (result.kind === 'conflict') {
       throw new ApiModuleError('CONFLICT', 'The participant could not be forfeited', 409);
     }
+    await this.dependencies.locationStops?.deleteRound(roundId, playerId);
   }
 
   async listRedactedEvents(

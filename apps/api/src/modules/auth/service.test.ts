@@ -136,4 +136,35 @@ describe('AuthService', () => {
     ).rejects.toMatchObject({ code: 'ACCOUNT_DISABLED' });
     expect(store.createSession).not.toHaveBeenCalled();
   });
+
+  it('deletes account-wide locations after logout', async () => {
+    const clock = new ManualClock();
+    const store = authStore();
+    const deleteAccount = vi.fn(async () => undefined);
+    const service = new AuthService(
+      {
+        accessTokens: new AccessTokenSigner(new Uint8Array(32).fill(7), clock),
+        clock,
+        locationStops: { deleteAccount },
+        passwords: { hash: async () => 'unused', verify: async () => true },
+        refreshTokens: new RefreshTokenCodec(),
+        store,
+      },
+      { consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' } },
+    );
+    await service.logout(
+      {
+        accountId: ACCOUNT_ID,
+        accountStatus: 'active',
+        adultEligible: true,
+        currentConsent: true,
+        playerId: PLAYER_ID,
+        sessionId: SESSION_ID,
+      },
+      'logout-request',
+    );
+
+    expect(store.revokeSession).toHaveBeenCalledOnce();
+    expect(deleteAccount).toHaveBeenCalledWith(ACCOUNT_ID);
+  });
 });

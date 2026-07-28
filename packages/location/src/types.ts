@@ -29,6 +29,7 @@ export interface TransientLocationStore {
     playerId: string,
     limit: number,
   ): Promise<readonly RawLocationSample[]>;
+  deleteRound(roundId: string, playerId: string): Promise<void>;
   deletePlayer(playerId: string): Promise<void>;
 }
 

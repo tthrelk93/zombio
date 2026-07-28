@@ -1,5 +1,15 @@
 import { defineWorkspace } from 'vitest/config';
 
+export const POLICY_PROVIDER_CANARIES = {
+  api: 'apps/api/src/modules/location/contracts.test.ts',
+  database: 'packages/database/test/migration.test.ts',
+  load: 'tools/load/test/service-cli-dispatch.test.ts',
+  location: 'packages/location/test/canary.test.ts',
+  mobile: 'apps/mobile/test/config.test.ts',
+  notifications: 'packages/notifications/test/canary.test.ts',
+  shared: 'scripts/validation-contract-canaries/policy.test.ts',
+} as const;
+
 export default defineWorkspace([
   {
     test: {
@@ -87,7 +97,7 @@ export default defineWorkspace([
       name: 'policy',
       root: '.',
       environment: 'node',
-      include: ['scripts/validation-contract-canaries/policy.test.ts'],
+      include: ['tests/policy/**/*.test.ts', ...Object.values(POLICY_PROVIDER_CANARIES)],
     },
   },
 ]);

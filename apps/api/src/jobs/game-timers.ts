@@ -149,6 +149,7 @@ export class GameTimerWorker {
     private readonly dependencies: {
       readonly repository: GameTimerRepository;
       readonly timers: GameTimerStore;
+      readonly afterMutation?: (mutation: GameRuntimeMutation) => Promise<void>;
       readonly onMutation?: (mutation: GameRuntimeMutation) => Promise<void>;
     },
   ) {}
@@ -171,6 +172,7 @@ export class GameTimerWorker {
                 commandId: `timer:state-transition:${deadline.roundId}:${deadline.dueAt.getTime()}`,
                 now,
               });
+        await this.dependencies.afterMutation?.(mutation);
       } catch (error) {
         await this.dependencies.timers.schedule(deadline);
         throw error;

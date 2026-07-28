@@ -27,6 +27,10 @@ class TestStore implements TransientLocationStore {
     return this.current === null ? [] : [this.current];
   }
 
+  async deleteRound(_roundId: string, _playerId: string): Promise<void> {
+    this.current = null;
+  }
+
   async deletePlayer(): Promise<void> {
     this.current = null;
   }
@@ -48,6 +52,7 @@ describe('authenticated location ingestion', () => {
     const service = new AuthenticatedLocationIngestionService(
       new LocationIngestionService(store, { now: () => NOW }),
       {
+        deleteTransientLocation: (roundId, playerId) => store.deleteRound(roundId, playerId),
         isActiveParticipant: async () => true,
         maySimulate: async () => false,
       },
@@ -71,6 +76,7 @@ describe('authenticated location ingestion', () => {
     const service = new AuthenticatedLocationIngestionService(
       new LocationIngestionService(store, { now: () => NOW }),
       {
+        deleteTransientLocation: (roundId, playerId) => store.deleteRound(roundId, playerId),
         isActiveParticipant: async () => true,
         maySimulate: async () => false,
       },
@@ -91,5 +97,38 @@ describe('authenticated location ingestion', () => {
         body,
       }),
     ).rejects.toBeInstanceOf(LocationAccessError);
+  });
+
+  it('rechecks authority after the Redis write and removes a raced sample', async () => {
+    const store = new TestStore();
+    let checks = 0;
+    const service = new AuthenticatedLocationIngestionService(
+      new LocationIngestionService(store, { now: () => NOW }),
+      {
+        deleteTransientLocation: (roundId, playerId) => store.deleteRound(roundId, playerId),
+        isActiveParticipant: async () => {
+          checks += 1;
+          return checks === 1;
+        },
+        maySimulate: async () => false,
+      },
+      { now: () => NOW },
+    );
+
+    await expect(
+      service.submit({
+        principal: {
+          kind: 'player',
+          accountId: 'account-1',
+          playerId: 'player-1',
+          platform: 'ios',
+        },
+        roundId: 'round-1',
+        subjectPlayerId: 'player-1',
+        source: 'device_gps',
+        body,
+      }),
+    ).rejects.toEqual(new LocationAccessError('PARTICIPANT_NOT_FOUND'));
+    expect(store.current).toBeNull();
   });
 });

@@ -154,6 +154,8 @@ export class AccountService {
   private readonly consent: CurrentConsentPolicy;
   private readonly deletionDelayMs: number;
   private readonly eligibility: AdultEligibilityVerifier;
+  private readonly locationStops:
+    { readonly deleteAccount: (accountId: string) => Promise<void> } | undefined;
   private readonly passwords: PasswordHasher;
   private readonly pushTokens: PushTokenProtector;
   private readonly store: AccountStore;
@@ -165,11 +167,13 @@ export class AccountService {
       readonly passwords: PasswordHasher;
       readonly pushTokens: PushTokenProtector;
       readonly store: AccountStore;
+      readonly locationStops?: { readonly deleteAccount: (accountId: string) => Promise<void> };
     },
     options: AccountServiceOptions,
   ) {
     this.clock = dependencies.clock;
     this.eligibility = dependencies.eligibility;
+    this.locationStops = dependencies.locationStops;
     this.passwords = dependencies.passwords;
     this.pushTokens = dependencies.pushTokens;
     this.store = dependencies.store;
@@ -283,6 +287,7 @@ export class AccountService {
     if (deletion === null) {
       throw new ApiModuleError('RESOURCE_NOT_FOUND', 'The account was not found', 404);
     }
+    await this.locationStops?.deleteAccount(accountId);
     return {
       effectiveAt: deletion.effectiveAt.toISOString(),
       requestedAt: deletion.requestedAt.toISOString(),
@@ -326,6 +331,7 @@ export class AccountService {
         500,
       );
     }
+    await this.locationStops?.deleteAccount(accountId);
     return {
       consent: withdrawal.consent,
       withdrawnAt: withdrawal.withdrawnAt.toISOString(),

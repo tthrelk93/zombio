@@ -22,8 +22,8 @@ const PROFILE_DEFAULTS: Readonly<Record<LoadProfile, Omit<SimulationConfig, 'pro
 };
 
 export const LOAD_CLI_HELP = `Usage:
-  pnpm exec tsx src/cli.ts smoke [options]
-  pnpm exec tsx src/cli.ts benchmark [options]
+  pnpm exec tsx src/service-cli.ts smoke [options]
+  pnpm exec tsx src/service-cli.ts benchmark [options]
 
 Options:
   --players <count>           Enrolled simulated players

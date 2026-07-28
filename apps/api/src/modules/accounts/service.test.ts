@@ -150,6 +150,7 @@ describe('AccountService', () => {
     const requestAccountDeletion = vi.fn(async () => ({ effectiveAt, requestedAt }));
     const store = accountStore(async () => ({ account: ACCOUNT, kind: 'created' }));
     store.requestAccountDeletion = requestAccountDeletion;
+    const deleteAccount = vi.fn(async () => undefined);
     const service = new AccountService(
       {
         clock: new ManualClock(),
@@ -163,6 +164,7 @@ describe('AccountService', () => {
         passwords: { hash: async () => 'hash', verify: async () => true },
         pushTokens: { protect: () => ({ ciphertext: new Uint8Array(), hash: new Uint8Array(32) }) },
         store,
+        locationStops: { deleteAccount },
       },
       {
         consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' },
@@ -178,5 +180,36 @@ describe('AccountService', () => {
       effectiveAt: '2026-01-08T00:00:00.000Z',
       requestedAt: '2026-01-01T00:00:00.000Z',
     });
+    expect(deleteAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it('deletes account-wide locations for every consent withdrawal kind', async () => {
+    const deleteAccount = vi.fn(async () => undefined);
+    const service = new AccountService(
+      {
+        clock: new ManualClock(),
+        eligibility: {
+          verify: async () => ({
+            attestedAt: new Date('2026-01-01T00:00:00.000Z'),
+            eligible: true,
+            policyVersion: 'adult-v1',
+          }),
+        },
+        locationStops: { deleteAccount },
+        passwords: { hash: async () => 'hash', verify: async () => true },
+        pushTokens: { protect: () => ({ ciphertext: new Uint8Array(), hash: new Uint8Array(32) }) },
+        store: accountStore(async () => ({ account: ACCOUNT, kind: 'created' })),
+      },
+      { consent: { privacyVersion: 'privacy-v1', termsVersion: 'terms-v1' } },
+    );
+
+    for (const consent of ['location_processing', 'privacy', 'terms'] as const) {
+      await service.withdrawConsent(
+        ACCOUNT.id,
+        { consent, idempotencyKey: `withdraw-${consent}` },
+        `request-${consent}`,
+      );
+    }
+    expect(deleteAccount.mock.calls).toEqual([[ACCOUNT.id], [ACCOUNT.id], [ACCOUNT.id]]);
   });
 });

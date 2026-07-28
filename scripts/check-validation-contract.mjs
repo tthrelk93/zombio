@@ -25,6 +25,7 @@ const rootPackage = await readJson('package.json');
 const mobilePackage = await readJson('apps/mobile/package.json');
 const adminPackage = await readJson('apps/admin/package.json');
 const workspace = await readFile(new URL('../vitest.workspace.ts', import.meta.url), 'utf8');
+const eslintConfig = await readFile(new URL('../eslint.config.mjs', import.meta.url), 'utf8');
 
 const namedProjectScripts = [
   'check:validation-contract',
@@ -46,6 +47,17 @@ for (const script of namedProjectScripts) {
 }
 if (rootPackage.scripts['test:unit'].includes('--project policy')) {
   fail('test:unit must not discover the separately invoked policy project');
+}
+for (const script of ['format', 'format:check', 'lint']) {
+  if (!rootPackage.scripts[script].split(/\s+/u).includes('scripts')) {
+    fail(`${script} must cover provider-owned scripts`);
+  }
+}
+if (
+  !eslintConfig.includes("files: ['scripts/**/*.mjs']") ||
+  !eslintConfig.includes("process: 'readonly'")
+) {
+  fail('ESLint must declare Node globals for provider-owned scripts');
 }
 if (rootPackage['markdownlint-cli2']?.config?.['no-multiple-blanks'] !== false) {
   fail('the read-only repository Markdown baseline must have an explicit MD012 exception');
@@ -80,6 +92,28 @@ for (const name of [
   if (!workspace.includes(`name: '${name}'`)) {
     fail(`missing named Vitest project ${name}`);
   }
+}
+const policyProviderCanaries = {
+  api: 'apps/api/src/modules/location/contracts.test.ts',
+  database: 'packages/database/test/migration.test.ts',
+  load: 'tools/load/test/service-cli-dispatch.test.ts',
+  location: 'packages/location/test/canary.test.ts',
+  mobile: 'apps/mobile/test/config.test.ts',
+  notifications: 'packages/notifications/test/canary.test.ts',
+  shared: 'scripts/validation-contract-canaries/policy.test.ts',
+};
+if (
+  !workspace.includes(
+    "include: ['tests/policy/**/*.test.ts', ...Object.values(POLICY_PROVIDER_CANARIES)]",
+  )
+) {
+  fail('the policy project must map tests/policy and the explicit provider canaries');
+}
+for (const [provider, relativePath] of Object.entries(policyProviderCanaries)) {
+  if (!workspace.includes(`${provider}: '${relativePath}'`)) {
+    fail(`the policy project is missing the ${provider} provider mapping`);
+  }
+  await access(new URL(`../${relativePath}`, import.meta.url), constants.R_OK);
 }
 if (!workspace.includes("include: ['test/**/*.test.ts', 'src/**/*.test.ts']")) {
   fail('the API unit project must discover tests below both test/ and src/');
@@ -119,6 +153,12 @@ const requiredFiles = [
   'scripts/validation-contract-canaries/server.ts',
   'scripts/validation-contract-canaries/server.tsconfig.json',
   'tools/load/test/canary.test.ts',
+  'tools/load/test/operational-events.test.ts',
+  'tools/load/test/service-cli-dispatch.test.ts',
+  'apps/api/src/modules/location/location-data-policy.test.ts',
+  'apps/api/src/operational-events.test.ts',
+  'apps/api/test/integration/policy-runtime/location-policy.test.ts',
+  'packages/contracts/src/operational-events.ts',
 ];
 for (const relativePath of requiredFiles) {
   await access(new URL(`../${relativePath}`, import.meta.url), constants.R_OK);
@@ -161,6 +201,67 @@ for (const [name, relativePath] of Object.entries(entrypoints)) {
   }
 }
 
+const expectedLoadDispatch = {
+  'load-smoke': ['--filter', '@zombio/load', 'exec', 'tsx', 'src/service-cli.ts', 'smoke'],
+  'load-benchmark': ['--filter', '@zombio/load', 'exec', 'tsx', 'src/service-cli.ts', 'benchmark'],
+};
+for (const [name, argv] of Object.entries(expectedLoadDispatch)) {
+  if (JSON.stringify(VALIDATION_CONTRACTS[name]?.argv) !== JSON.stringify(argv)) {
+    fail(`${name} must dispatch the real-service service-cli.ts profile`);
+  }
+}
+const benchmarkWrapper = await readFile(
+  new URL('../scripts/run-load-benchmark.mjs', import.meta.url),
+  'utf8',
+);
+if (
+  !benchmarkWrapper.includes("runValidationEntrypoint('load-benchmark', process.argv.slice(2))") ||
+  /--players|--active|--duration-seconds|--p95-budget-ms/u.test(benchmarkWrapper)
+) {
+  fail('the benchmark wrapper must remain argument-free and dispatch its sealed profile');
+}
+const loadPackage = await readJson('tools/load/package.json');
+for (const profile of ['smoke', 'benchmark']) {
+  if (loadPackage.scripts?.[profile] !== `tsx src/service-cli.ts ${profile}`) {
+    fail(`the load ${profile} package script must use service-cli.ts`);
+  }
+}
+const loadConfig = await readFile(new URL('../tools/load/src/config.ts', import.meta.url), 'utf8');
+for (const sealedValue of [
+  'enrolledPlayers: 10_000',
+  'activePlayers: 2_000',
+  'durationSeconds: 1_800',
+  'p95BudgetMs: 500',
+]) {
+  if (!loadConfig.includes(sealedValue)) {
+    fail(`the benchmark profile is missing ${sealedValue}`);
+  }
+}
+const serviceCli = await readFile(
+  new URL('../tools/load/src/service-cli.ts', import.meta.url),
+  'utf8',
+);
+if (
+  !serviceCli.includes('resolveServiceLoadDispatch(argv)') ||
+  !serviceCli.includes('runServiceLoad(configuration)')
+) {
+  fail('the service CLI dispatch canary is not on the real-service execution path');
+}
+const serviceDriver = await readFile(
+  new URL('../tools/load/src/service-driver.ts', import.meta.url),
+  'utf8',
+);
+for (const zeroLimit of [
+  'metricReport.errors === 0',
+  'ruleViolations === 0',
+  'retentionViolations === 0',
+  'p95BudgetPassed',
+]) {
+  if (!serviceDriver.includes(zeroLimit)) {
+    fail(`the real-service acceptance profile is missing ${zeroLimit}`);
+  }
+}
+
 const playwrightConfig = await readFile(
   new URL('../apps/admin/playwright.config.ts', import.meta.url),
   'utf8',
@@ -191,6 +292,47 @@ const migration = await readFile(
 );
 if (/\b(latitude|longitude|coordinates?|geohash)\s+[a-z]/i.test(migration)) {
   fail('the PostgreSQL schema contains a precise-coordinate column');
+}
+const auditPurgeFunction = `CREATE FUNCTION purge_expired_security_audits()
+RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  deleted_count bigint;
+BEGIN
+  PERFORM set_config('zombio.audit_retention', 'enabled', true);
+  DELETE FROM public.security_audits
+  WHERE occurred_at < clock_timestamp() - interval '30 days';
+  GET DIAGNOSTICS deleted_count = ROW_COUNT;
+  RETURN deleted_count;
+END;
+$$;`;
+if (!migration.includes(auditPurgeFunction)) {
+  fail('the exact 30-day security-audit purge function changed');
+}
+const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+if (!readme.includes('Production scheduling of that function remains an open gate.')) {
+  fail('the production audit-purge scheduling gate must remain explicitly open');
+}
+if (
+  Object.values(rootPackage.scripts).some((script) =>
+    /purge_expired_security_audits|zombio_audit_retention/u.test(script),
+  )
+) {
+  fail('the open audit-purge gate must not add a scheduler or deployment credential');
+}
+
+for (const relativePath of [
+  'apps/api/src/composition/runtime.ts',
+  'tools/load/src/cli.ts',
+  'tools/load/src/service-cli.ts',
+]) {
+  const source = await readFile(new URL(`../${relativePath}`, import.meta.url), 'utf8');
+  if (/String\(error\)|error\.stack|error\.message|\$\{message\}/u.test(source)) {
+    fail(`${relativePath} must not send exception text to an operational sink`);
+  }
 }
 
 process.stdout.write('Validation contract is complete.\n');

@@ -54,6 +54,9 @@ export class GameRuntimeService {
     private readonly dependencies: {
       readonly clock: Clock;
       readonly events: GameRuntimeEventSink;
+      readonly locationPolicy?: {
+        readonly afterMutation: (mutation: GameRuntimeInfectionMutation) => Promise<void>;
+      };
       readonly store: GameRuntimeStore;
       readonly timers: GameTimerSink;
     },
@@ -116,7 +119,9 @@ export class GameRuntimeService {
   }
 
   private async afterCommit(result: GameRuntimeInfectionMutation): Promise<void> {
-    if (result.events.length === 0 || result.state === null) return;
-    await this.dependencies.events.publish(result).catch(() => undefined);
+    await this.dependencies.locationPolicy?.afterMutation(result);
+    if (result.events.length > 0 && result.state !== null) {
+      await this.dependencies.events.publish(result).catch(() => undefined);
+    }
   }
 }
