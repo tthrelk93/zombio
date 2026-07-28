@@ -49,6 +49,7 @@ export class FixedWindowAdministratorRateLimiter implements AdministratorRateLim
 
 export class AdministratorAccess {
   private readonly administratorAccountIds: ReadonlySet<string>;
+  private readonly expectedNames: ReadonlyMap<string, string>;
   private readonly clock: Clock;
   private readonly limiter: AdministratorRateLimiter;
   private readonly store: AdministratorIdentityStore;
@@ -60,11 +61,13 @@ export class AdministratorAccess {
       readonly store: AdministratorIdentityStore;
     },
     administratorAccountIds: Iterable<string>,
+    expectedNames: ReadonlyMap<string, string> = new Map(),
   ) {
     this.clock = dependencies.clock;
     this.limiter = dependencies.limiter ?? new FixedWindowAdministratorRateLimiter();
     this.store = dependencies.store;
     this.administratorAccountIds = new Set(administratorAccountIds);
+    this.expectedNames = new Map(expectedNames);
   }
 
   async authorize(
@@ -77,6 +80,10 @@ export class AdministratorAccess {
     const identity = await this.store.findAdministratorIdentity(principal.accountId);
     if (identity === null) {
       throw new ApiModuleError('AUTH_REQUIRED', 'Administrator access is required', 403);
+    }
+    const expectedName = this.expectedNames.get(principal.accountId);
+    if (expectedName !== undefined && identity.displayName !== expectedName) {
+      throw new ApiModuleError('AUTH_REQUIRED', 'The named administrator account is invalid', 403);
     }
     const allowed = await this.limiter.consume({
       accountId: principal.accountId,
@@ -100,4 +107,33 @@ export class AdministratorAccess {
       sessionId: principal.sessionId,
     };
   }
+}
+
+export interface NamedAdministratorAccounts {
+  readonly backup: { readonly accountId: string; readonly displayName: string };
+  readonly primary: { readonly accountId: string; readonly displayName: string };
+}
+
+export function createAdministratorAccess(
+  dependencies: ConstructorParameters<typeof AdministratorAccess>[0],
+  accounts: NamedAdministratorAccounts,
+): AdministratorAccess {
+  const primaryName = accounts.primary.displayName.trim();
+  const backupName = accounts.backup.displayName.trim();
+  if (
+    accounts.primary.accountId === accounts.backup.accountId ||
+    primaryName.length === 0 ||
+    backupName.length === 0 ||
+    primaryName === backupName
+  ) {
+    throw new RangeError('Primary and backup administrators must be separate named accounts');
+  }
+  return new AdministratorAccess(
+    dependencies,
+    [accounts.primary.accountId, accounts.backup.accountId],
+    new Map([
+      [accounts.primary.accountId, primaryName],
+      [accounts.backup.accountId, backupName],
+    ]),
+  );
 }
