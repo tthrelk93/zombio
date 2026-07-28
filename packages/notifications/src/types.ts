@@ -1,4 +1,4 @@
-import type { Platform, PushPayload } from '@zombio/contracts';
+import type { OfficePilotPushPayload, Platform } from '@zombio/contracts';
 
 export interface PushDestination {
   readonly deviceId: string;
@@ -8,7 +8,7 @@ export interface PushDestination {
 
 export interface PushMessage {
   readonly destination: PushDestination;
-  readonly payload: PushPayload;
+  readonly payload: OfficePilotPushPayload;
   readonly title: string;
   readonly body: string;
   readonly expiresAt: Date;

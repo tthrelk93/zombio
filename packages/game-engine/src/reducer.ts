@@ -84,6 +84,7 @@ export function reduceRoundEvent(state: RoundSnapshot, event: GameEvent): RoundS
         startedAt: event.occurredAt,
         selectionSeed: event.seed,
         initialZombieParticipantId: event.initialZombieParticipantId,
+        safetyEndsAt: event.safetyEndsAt,
         participants: replaceParticipant(
           state,
           event.initialZombieParticipantId,
@@ -195,6 +196,16 @@ export function reduceRoundEvent(state: RoundSnapshot, event: GameEvent): RoundS
               })),
       };
       break;
+    case 'round.final_stand_started':
+      next = {
+        ...state,
+        ...metadata,
+        finalStandStartedAt: event.occurredAt,
+        finalStandEndsAt: event.endsAt,
+        finalStandSurvivorParticipantId: event.survivorParticipantId,
+        finalStandSurvivorPlayerId: event.survivorPlayerId,
+      };
+      break;
     case 'round.concluded':
       next = {
         ...state,
@@ -204,6 +215,8 @@ export function reduceRoundEvent(state: RoundSnapshot, event: GameEvent): RoundS
         outcome: event.outcome,
         winnerParticipantId: event.winnerParticipantId,
         winnerPlayerId: event.winnerPlayerId,
+        winningSide: event.winningSide,
+        conclusionReason: event.reason,
       };
       break;
     case 'command.rejected':

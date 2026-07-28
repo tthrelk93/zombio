@@ -6,7 +6,6 @@ import {
   assertIdentifier,
   assertInstant,
   assertSeed,
-  chooseWinner,
   selectInitialZombie,
 } from './rules';
 import { assertRoundInvariants } from './state';
@@ -58,7 +57,38 @@ function appendEvent(
   accumulator.events.push(completeEvent);
 }
 
-function appendConclusionIfNeeded(
+function activeSurvivors(state: RoundSnapshot): readonly ParticipantSnapshot[] {
+  return state.participants.filter(
+    (participant) =>
+      participant.forfeitedAt === null &&
+      (participant.state === 'survivor' || participant.state === 'infection_pending'),
+  );
+}
+
+function appendFinalStandIfNeeded(
+  accumulator: EventAccumulator,
+  commandId: string,
+  at: number,
+): void {
+  if (accumulator.state.status !== 'active' || accumulator.state.finalStandStartedAt !== null) {
+    return;
+  }
+  const survivors = activeSurvivors(accumulator.state);
+  const survivor = survivors[0];
+  if (survivors.length !== 1 || survivor === undefined || accumulator.state.safetyEndsAt === null) {
+    return;
+  }
+  appendEvent(accumulator, commandId, {
+    type: 'round.final_stand_started',
+    occurredAt: at,
+    survivorParticipantId: survivor.participantId,
+    survivorPlayerId: survivor.playerId,
+    endsAt: at + GAME_RULES.finalStandDurationMs,
+    safetyEndsAt: accumulator.state.safetyEndsAt,
+  });
+}
+
+function appendZombieConclusionIfNeeded(
   accumulator: EventAccumulator,
   commandId: string,
   at: number,
@@ -66,17 +96,64 @@ function appendConclusionIfNeeded(
   if (accumulator.state.status !== 'active' || activeSurvivorCount(accumulator.state) !== 0) {
     return;
   }
-  const winner = chooseWinner(accumulator.state);
   appendEvent(accumulator, commandId, {
     type: 'round.concluded',
     occurredAt: at,
-    outcome: winner === null ? 'no-winner' : 'winner',
-    winnerParticipantId: winner?.participantId ?? null,
-    winnerPlayerId: winner?.playerId ?? null,
+    outcome: 'no-winner',
+    winnerParticipantId: null,
+    winnerPlayerId: null,
+    winningSide: 'zombies',
+    reason: 'final_stand',
+  });
+}
+
+function appendHumanConclusionIfReady(
+  accumulator: EventAccumulator,
+  commandId: string,
+  at: number,
+): void {
+  const state = accumulator.state;
+  if (
+    state.status !== 'active' ||
+    state.finalStandEndsAt === null ||
+    state.finalStandEndsAt > at ||
+    state.finalStandSurvivorParticipantId === null
+  ) {
+    return;
+  }
+  const survivor = participantById(state, state.finalStandSurvivorParticipantId);
+  if (
+    survivor === null ||
+    survivor.forfeitedAt !== null ||
+    survivor.state !== 'survivor' ||
+    survivor.pendingInfectionAttemptId !== null
+  ) {
+    return;
+  }
+  appendEvent(accumulator, commandId, {
+    type: 'round.concluded',
+    occurredAt: at,
+    outcome: 'winner',
+    winnerParticipantId: survivor.participantId,
+    winnerPlayerId: survivor.playerId,
+    winningSide: 'humans',
+    reason: 'final_stand',
   });
 }
 
 type DueTransition =
+  | {
+      readonly kind: 'safety';
+      readonly dueAt: number;
+      readonly stableSequence: number;
+      readonly stableId: string;
+    }
+  | {
+      readonly kind: 'final-stand';
+      readonly dueAt: number;
+      readonly stableSequence: number;
+      readonly stableId: string;
+    }
   | {
       readonly kind: 'infection';
       readonly dueAt: number;
@@ -94,6 +171,14 @@ type DueTransition =
 
 function nextDueTransition(state: RoundSnapshot, through: number): DueTransition | null {
   const due: DueTransition[] = [];
+  if (state.safetyEndsAt !== null && state.safetyEndsAt <= through) {
+    due.push({
+      kind: 'safety',
+      dueAt: state.safetyEndsAt,
+      stableSequence: 0,
+      stableId: state.id,
+    });
+  }
   for (const infection of state.infections) {
     if (infection.status === 'pending' && infection.reversalDeadline <= through) {
       due.push({
@@ -120,11 +205,37 @@ function nextDueTransition(state: RoundSnapshot, through: number): DueTransition
       });
     }
   }
+  if (state.finalStandEndsAt !== null && state.finalStandSurvivorParticipantId !== null) {
+    const survivor = participantById(state, state.finalStandSurvivorParticipantId);
+    const pending =
+      survivor?.pendingInfectionAttemptId === null ||
+      survivor?.pendingInfectionAttemptId === undefined
+        ? null
+        : infectionById(state, survivor.pendingInfectionAttemptId);
+    const dueAt = Math.max(
+      state.finalStandEndsAt,
+      pending?.status === 'pending' ? pending.reversalDeadline : state.finalStandEndsAt,
+    );
+    if (dueAt <= through) {
+      due.push({
+        kind: 'final-stand',
+        dueAt,
+        stableSequence: Number.MAX_SAFE_INTEGER,
+        stableId: state.finalStandSurvivorParticipantId,
+      });
+    }
+  }
+  const priority: Readonly<Record<DueTransition['kind'], number>> = {
+    safety: 0,
+    infection: 1,
+    incubation: 2,
+    'final-stand': 3,
+  };
   due.sort(
     (left, right) =>
       left.dueAt - right.dueAt ||
+      priority[left.kind] - priority[right.kind] ||
       left.stableSequence - right.stableSequence ||
-      left.kind.localeCompare(right.kind) ||
       left.stableId.localeCompare(right.stableId),
   );
   return due[0] ?? null;
@@ -139,6 +250,18 @@ function settleDueTransitions(
     const due = nextDueTransition(accumulator.state, through);
     if (due === null) {
       return;
+    }
+    if (due.kind === 'safety') {
+      appendEvent(accumulator, commandId, {
+        type: 'round.concluded',
+        occurredAt: due.dueAt,
+        outcome: 'no-winner',
+        winnerParticipantId: null,
+        winnerPlayerId: null,
+        winningSide: null,
+        reason: 'safety_cutoff',
+      });
+      continue;
     }
     if (due.kind === 'infection') {
       const target = participantById(accumulator.state, due.infection.targetParticipantId);
@@ -157,7 +280,15 @@ function settleDueTransitions(
         targetParticipantId: target.participantId,
         incubationEndsAt: due.dueAt + GAME_RULES.incubationDurationMs,
       });
-      appendConclusionIfNeeded(accumulator, commandId, due.dueAt);
+      appendFinalStandIfNeeded(accumulator, commandId, due.dueAt);
+      appendZombieConclusionIfNeeded(accumulator, commandId, due.dueAt);
+      continue;
+    }
+    if (due.kind === 'final-stand') {
+      appendHumanConclusionIfReady(accumulator, commandId, due.dueAt);
+      if (accumulator.state.status === 'active') {
+        throw new Error('Final-stand deadline is due but its survivor is unresolved');
+      }
       continue;
     }
     appendEvent(accumulator, commandId, {
@@ -245,13 +376,23 @@ export function applyGameCommand(state: RoundSnapshot, command: GameCommand): Ga
       if (accumulator.state.status !== 'scheduled') {
         return reject(accumulator, command, 'round_not_scheduled');
       }
-      if (accumulator.state.participants.length < 2) {
+      if (accumulator.state.participants.length < GAME_RULES.minimumEligibleParticipants) {
         appendEvent(accumulator, command.commandId, {
           type: 'round.canceled',
           occurredAt: command.at,
           reason: 'not_enough_participants',
         });
         return applied(accumulator);
+      }
+      const safetyEndsAt =
+        accumulator.state.safetyEndsAt ?? command.at + GAME_RULES.maximumRoundDurationMs;
+      if (
+        safetyEndsAt <= command.at ||
+        safetyEndsAt > command.at + GAME_RULES.maximumRoundDurationMs
+      ) {
+        throw new RangeError(
+          'Safety deadline must be after start and no more than eight hours out',
+        );
       }
       const initialZombieParticipantId = selectInitialZombie(
         accumulator.state.participants,
@@ -263,6 +404,7 @@ export function applyGameCommand(state: RoundSnapshot, command: GameCommand): Ga
         seed: command.seed,
         algorithm: INITIAL_ZOMBIE_ALGORITHM,
         initialZombieParticipantId,
+        safetyEndsAt,
       });
       return applied(accumulator);
     }
@@ -325,6 +467,7 @@ export function applyGameCommand(state: RoundSnapshot, command: GameCommand): Ga
         targetParticipantId: infection.targetParticipantId,
         immunityEndsAt: command.at + GAME_RULES.immunityDurationMs,
       });
+      appendHumanConclusionIfReady(accumulator, command.commandId, command.at);
       return applied(accumulator);
     }
     case 'participant.forfeit': {
@@ -345,10 +488,16 @@ export function applyGameCommand(state: RoundSnapshot, command: GameCommand): Ga
         reason: command.reason,
         canceledInfectionAttemptId: participant.pendingInfectionAttemptId,
       });
-      appendConclusionIfNeeded(accumulator, command.commandId, command.at);
+      appendFinalStandIfNeeded(accumulator, command.commandId, command.at);
+      appendZombieConclusionIfNeeded(accumulator, command.commandId, command.at);
       return applied(accumulator);
     }
     case 'time.advance':
+      if (accumulator.state.status !== 'active') {
+        return accumulator.events.length > 0
+          ? applied(accumulator)
+          : reject(accumulator, command, 'round_not_active');
+      }
       appendEvent(accumulator, command.commandId, {
         type: 'time.advanced',
         occurredAt: command.at,
