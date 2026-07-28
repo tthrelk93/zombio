@@ -4,5 +4,7 @@ export * from './constants';
 export * from './errors';
 export * from './notifications';
 export * from './operational-events';
+export * from './passkeys';
+export * from './pilot';
 export * from './rest';
 export * from './websocket';

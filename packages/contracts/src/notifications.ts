@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { TimestampSchema, UuidSchema } from './common';
+import { TimestampSchema, UuidSchema, WinningSideSchema } from './common';
 
 const PushEnvelopeSchema = z.object({
   version: z.literal(1),
@@ -15,6 +15,7 @@ export const RoundStartingPushSchema = PushEnvelopeSchema.extend({
 
 export const RoundStartedPushSchema = PushEnvelopeSchema.extend({
   type: z.literal('round.started'),
+  safetyEndsAt: TimestampSchema.optional(),
 });
 
 export const NearbyZombiePushSchema = PushEnvelopeSchema.extend({
@@ -44,6 +45,17 @@ export const RoundEndedPushSchema = PushEnvelopeSchema.extend({
   type: z.literal('round.ended'),
   endedAt: TimestampSchema,
   outcome: z.enum(['winner', 'infected', 'canceled']),
+  winningSide: WinningSideSchema.nullable().optional(),
+  finalStandStartedAt: TimestampSchema.nullable().optional(),
+  finalStandEndsAt: TimestampSchema.nullable().optional(),
+  safetyEndsAt: TimestampSchema.optional(),
+});
+
+export const FinalStandStartedPushSchema = PushEnvelopeSchema.extend({
+  type: z.literal('round.final_stand_started'),
+  finalStandStartedAt: TimestampSchema,
+  finalStandEndsAt: TimestampSchema,
+  safetyEndsAt: TimestampSchema,
 });
 
 export const PushPayloadSchema = z.discriminatedUnion('type', [
@@ -56,3 +68,15 @@ export const PushPayloadSchema = z.discriminatedUnion('type', [
   RoundEndedPushSchema,
 ]);
 export type PushPayload = z.infer<typeof PushPayloadSchema>;
+
+export const OfficePilotPushPayloadSchema = z.discriminatedUnion('type', [
+  RoundStartingPushSchema,
+  RoundStartedPushSchema,
+  NearbyZombiePushSchema,
+  InfectionStartedPushSchema,
+  InfectionResolvedPushSchema,
+  IncubationCompletePushSchema,
+  FinalStandStartedPushSchema,
+  RoundEndedPushSchema,
+]);
+export type OfficePilotPushPayload = z.infer<typeof OfficePilotPushPayloadSchema>;
