@@ -4,6 +4,7 @@ import { defaultSimulationConfig, parseSimulationConfig } from '../src/config';
 import { RuleOracle } from '../src/gameplay';
 import { containsCoordinateFields } from '../src/invariants';
 import { percentile } from '../src/metrics';
+import { runServiceLoad } from '../src/service-driver';
 import { runSimulation } from '../src/simulator';
 
 describe('load simulation configuration', () => {
@@ -90,5 +91,16 @@ describe('independent rule and latency oracles', () => {
   it('uses nearest-rank percentiles', () => {
     expect(percentile([1, 2, 3, 4, 100], 50)).toBe(3);
     expect(percentile([1, 2, 3, 4, 100], 95)).toBe(100);
+  });
+});
+
+describe('real-service driver guardrails', () => {
+  it('requires enough active players to exercise reversal and timer confirmation', async () => {
+    await expect(
+      runServiceLoad({
+        ...defaultSimulationConfig('smoke'),
+        activePlayers: 2,
+      }),
+    ).rejects.toThrow('at least three active players');
   });
 });

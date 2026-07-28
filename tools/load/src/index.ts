@@ -3,6 +3,7 @@ export { RuleOracle, assertTimerBoundaries } from './gameplay';
 export { containsCoordinateFields, InvariantCollector } from './invariants';
 export { MetricsRecorder, percentile, summarizeLatencies } from './metrics';
 export { formatJsonReport, formatTextReport } from './report';
+export { formatServiceLoadReport, runServiceLoad, type ServiceLoadReport } from './service-driver';
 export { runSimulation } from './simulator';
 export {
   SCENARIO_NAMES,
