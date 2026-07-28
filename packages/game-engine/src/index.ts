@@ -23,6 +23,7 @@ export {
   type ParticipantSeed,
   type ParticipantSnapshot,
   type ReverseInfectionCommand,
+  type RoundConclusionReason,
   type RoundOutcome,
   type RoundSnapshot,
   type StartInfectionCommand,
