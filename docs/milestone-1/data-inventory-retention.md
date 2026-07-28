@@ -75,10 +75,11 @@ coordinate-shaped facts are rejected before serialization. Lock-screen copy
 does not name the nearby player or reveal distance, place, infection source,
 or report state.
 
-The required log boundary is also allowlist-based. The integrated API worker
-and load-tool error sinks currently write raw exception text to stderr and must
-be routed through an approved serializer. The policy audit treats that as a
-release blocker.
+The integrated API worker and both load entrypoints route operational failures
+through the shared fixed-schema serializer. Its type does not accept exception
+text or caller-defined fields. The policy audit exercises the API and load
+sinks with hostile error content and checks that only the documented event,
+operation, outcome, component, schema version, and retryable flag are emitted.
 
 ## Deletion and holds
 

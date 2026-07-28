@@ -131,14 +131,16 @@ redacted stop reason. If the network is unavailable, local collection still
 stops immediately; server cleanup is retried without retaining coordinates in
 the retry payload.
 
-The integrated mobile controller performs the local task and queue cleanup for
-its wired stop reasons. The server half is still blocked: the API location
-predicate does not include account status or location-consent withdrawal, and
-the composition has no caller for `RedisTransientLocationStore.deletePlayer`.
-Game mutations recheck account, consent, and forfeit eligibility before using a
-proximity token, but that does not delete the stopped participant's Redis
-coordinate. These are open implementation failures, not accepted exceptions to
-the contract above.
+The integrated mobile controller performs local task and queue cleanup for its
+wired stop reasons. The server uses account-wide cleanup for logout, consent
+withdrawal, and deletion; player-wide cleanup for suspension and safety
+blocks; and round-scoped cleanup for player and administrator forfeits and
+terminal round mutations. Location ingress requires an active account, the
+current terms and privacy versions, no later consent withdrawal, active round
+membership, and no forfeit. It rechecks that authority after writing Redis so
+a concurrent stop deletes the raced sample. Startup and Redis reconnect
+reconciliation remove transient records that no longer pass the same authority
+check.
 
 Restarting requires a visible user action and a fresh check of consent,
 permission, account, round, and device state. Reopening the app, receiving a
@@ -162,10 +164,10 @@ Broader distribution is blocked until all of these are true:
   incident response, processor terms, and applicable state law;
 - a fresh Apple and Google policy review confirms the store drafts;
 - `RETENTION.securityAuditMs` and the deletion job enforce 30 days;
-- the API rejects stopped accounts and consent withdrawals at location ingress
-  and deletes their transient coordinates;
-- operational error sinks serialize allowlisted codes instead of raw exception
-  text;
+- credentialed APNs and FCM delivery has been exercised without prohibited
+  payload or log content;
+- production operational logs have been checked against the repository's fixed
+  allowlisted event schema;
 - all processor names, regions, contracts, and subprocessors are recorded;
 - privacy, deletion, and support URLs are public and tested;
 - store answers match the shipped SDK and binary inventory; and

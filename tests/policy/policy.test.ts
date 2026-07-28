@@ -3,9 +3,16 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { redactSensitiveText as redactAdminApiText } from '../../apps/api/src/modules/admin/service';
+import {
+  AuthenticatedLocationIngestionService,
+  LocationAccessError,
+} from '../../apps/api/src/modules/location/authenticated-ingestion';
+import { LocationDataPolicy } from '../../apps/api/src/modules/location/location-data-policy';
+import { writeApiOperationalFailure } from '../../apps/api/src/operational-events';
 import { redactAuditEvent } from '../../apps/api/src/modules/safety/redacted-audits';
 import { redactSensitiveText as redactAdminClientText } from '../../apps/admin/src/domain';
 import { LOCATION_PRIVACY_BOUNDARY, RETENTION } from '../../packages/contracts/src/constants';
+import { LocationIngestionService } from '../../packages/location/src/ingestion';
 import { LOCATION_POLICY } from '../../packages/location/src/policy';
 import {
   RedisTransientLocationStore,
@@ -19,6 +26,7 @@ import {
   createPushMessage,
   parsePrivacySafePushPayload,
 } from '../../packages/notifications/src/payload-policy';
+import { writeLoadOperationalFailure } from '../../tools/load/src/operational-events';
 import { describe, expect, it } from 'vitest';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -69,20 +77,28 @@ class MemoryRedisLocationClient implements RedisLocationClient {
     return requested.reduce((deleted, key) => deleted + Number(this.values.delete(key)), 0);
   }
 
-  async *scanIterator(): AsyncIterable<string> {
-    yield* this.values.keys();
+  async *scanIterator(options: {
+    readonly MATCH: string;
+    readonly COUNT: number;
+  }): AsyncIterable<string> {
+    const wildcard = options.MATCH.indexOf('*');
+    const prefix = wildcard === -1 ? options.MATCH : options.MATCH.slice(0, wildcard);
+    const suffix = wildcard === -1 ? '' : options.MATCH.slice(wildcard + 1);
+    for (const key of this.values.keys()) {
+      if (key.startsWith(prefix) && key.endsWith(suffix)) yield key;
+    }
   }
 }
 
-function rawSample(playerId = 'player-1'): RawLocationSample {
+function rawSample(playerId = 'player-1', roundId = 'round-1', sequence = 1): RawLocationSample {
   return {
     playerId,
-    roundId: 'round-1',
+    roundId,
     platform: 'ios',
     source: 'device_gps',
     capturedAt: new Date('2026-07-25T12:00:00.000Z'),
     receivedAt: new Date('2026-07-25T12:00:01.000Z'),
-    sequence: 1,
+    sequence,
     latitudeDegrees: 47.6205,
     longitudeDegrees: -122.3493,
     horizontalAccuracyMeters: 5,
@@ -122,7 +138,11 @@ describe('required privacy and security documents', () => {
     expect(index).toMatch(/They do not\s+certify legal compliance/);
     expect(index).toMatch(/requires counsel and a fresh\s+review/i);
     expect(index).toMatch(/manual physical-device gate\s+remains open/i);
+    expect(index).toMatch(/Credentialed APNs and FCM delivery remains open/i);
+    expect(index).toMatch(/store acceptance remains open/i);
     expect(checklist).toMatch(/Gate status: open/i);
+    expect(checklist).toMatch(/credentialed physical iOS and Android devices/i);
+    expect(checklist).toMatch(/- \[ \] Inspect APNs and FCM payloads/i);
     expect(checklist).toMatch(/does not claim completed device testing/i);
   });
 });
@@ -217,15 +237,56 @@ describe('prohibited coordinate sinks', () => {
     expect(JSON.stringify(audit)).not.toMatch(/47\.6205|-122\.3493|arbitraryContext/);
   });
 
-  it('does not send raw exception text to operational log sinks', () => {
-    const sinks = [
-      'apps/api/src/composition/runtime.ts',
-      'tools/load/src/cli.ts',
-      'tools/load/src/service-cli.ts',
-    ];
+  it('uses fixed operational-event allowlists at API and load sinks', () => {
+    const values: string[] = [];
+    const sink = { write: (value: string) => values.push(value) };
+    const hostile = new Error(
+      'latitude=47.6205 token=credential email=person@example.test report=private',
+    );
 
-    for (const path of sinks) {
-      expect(readRepoFile(path), path).not.toMatch(
+    try {
+      throw hostile;
+    } catch {
+      writeApiOperationalFailure('game-timer', sink);
+      writeLoadOperationalFailure('service-load', sink);
+    }
+
+    expect(values.map((value) => JSON.parse(value))).toEqual([
+      {
+        schemaVersion: 1,
+        component: 'api',
+        event: 'api.game-timer.failed',
+        operation: 'game-timer',
+        outcome: 'failed',
+        retryable: true,
+      },
+      {
+        schemaVersion: 1,
+        component: 'load',
+        event: 'load.service.failed',
+        operation: 'service-load',
+        outcome: 'failed',
+        retryable: false,
+      },
+    ]);
+    expect(values.join('\n')).not.toMatch(
+      /47\.6205|credential|person@example|private|latitude|token|report/i,
+    );
+
+    const runtime = readRepoFile('apps/api/src/composition/runtime.ts');
+    const loadCli = readRepoFile('tools/load/src/cli.ts');
+    const serviceCli = readRepoFile('tools/load/src/service-cli.ts');
+    expect(runtime).toContain("writeApiOperationalFailure('game-timer')");
+    expect(runtime).toContain("writeApiOperationalFailure('notification-worker')");
+    expect(runtime).toContain("writeApiOperationalFailure('location-reconciliation')");
+    expect(loadCli).toContain("writeLoadOperationalFailure('simulation-load')");
+    expect(serviceCli).toContain("writeLoadOperationalFailure('service-load')");
+    for (const [path, source] of [
+      ['apps/api/src/composition/runtime.ts', runtime],
+      ['tools/load/src/cli.ts', loadCli],
+      ['tools/load/src/service-cli.ts', serviceCli],
+    ] as const) {
+      expect(source, path).not.toMatch(
         /process\.stderr\.write\([\s\S]{0,180}(?:String\(error\)|\$\{message\})/,
       );
     }
@@ -299,22 +360,114 @@ describe('stop-tracking transitions', () => {
     }
   });
 
-  it('rejects server ingress after account and consent stop states', () => {
-    const runtime = readRepoFile('apps/api/src/composition/runtime.ts');
-    const ingressPredicate = runtime.slice(
-      runtime.indexOf('async isActiveParticipant'),
-      runtime.indexOf('async maySimulate'),
-    );
+  it('uses actual account-wide and round-scoped Redis stop transitions', async () => {
+    const client = new MemoryRedisLocationClient();
+    const store = new RedisTransientLocationStore(client);
+    const policy = new LocationDataPolicy(store, {
+      accountPlayerIds: async (accountId) => (accountId === 'account-1' ? ['player-1'] : []),
+      mayTrack: async () => true,
+    });
 
-    expect(ingressPredicate).toContain('JOIN accounts account_record');
-    expect(ingressPredicate).toContain("account_record.status = 'active'");
-    expect(ingressPredicate).toMatch(/consent_withdrawals[\s\S]*location_processing/);
+    await store.put(rawSample('player-1', 'round-1'), RETENTION.rawLocationRedisTtlMs);
+    await store.put(rawSample('player-1', 'round-2'), RETENTION.rawLocationRedisTtlMs);
+    await store.put(rawSample('player-2', 'round-1'), RETENTION.rawLocationRedisTtlMs);
+
+    await policy.deleteRound('round-1', 'player-1');
+    expect(await store.getCurrent('round-1', 'player-1')).toBeNull();
+    expect(await store.getCurrent('round-2', 'player-1')).not.toBeNull();
+    expect(await store.getCurrent('round-1', 'player-2')).not.toBeNull();
+
+    await policy.deleteAccount('account-1');
+    expect(await store.getCurrent('round-2', 'player-1')).toBeNull();
+    expect(await store.getCurrent('round-1', 'player-2')).not.toBeNull();
+
+    const auth = readRepoFile('apps/api/src/modules/auth/service.ts');
+    const accounts = readRepoFile('apps/api/src/modules/accounts/service.ts');
+    const rounds = readRepoFile('apps/api/src/modules/rounds/service.ts');
+    const admin = readRepoFile('apps/api/src/modules/admin/service.ts');
+    expect(auth).toContain('this.locationStops?.deleteAccount(principal.accountId)');
+    expect(accounts.match(/this\.locationStops\?\.deleteAccount\(accountId\)/g)).toHaveLength(2);
+    expect(rounds).toContain('this.locationStops?.deleteRound(roundId, principal.playerId)');
+    expect(admin).toContain('this.dependencies.locationStops?.deletePlayer(playerId)');
+    expect(admin).toContain('this.dependencies.locationStops?.deleteRound(roundId, playerId)');
   });
 
-  it('deletes server coordinates on stop instead of waiting for TTL expiry', () => {
+  it('requires current consent and active accounts before ingress', () => {
+    const authority = readRepoFile('apps/api/src/modules/location/location-data-policy.ts');
+    const ingestion = readRepoFile('apps/api/src/modules/location/authenticated-ingestion.ts');
     const runtime = readRepoFile('apps/api/src/composition/runtime.ts');
 
-    expect(runtime).toContain('transientLocations.deletePlayer');
+    expect(authority).toContain('JOIN accounts account_record');
+    expect(authority).toContain("account_record.status = 'active'");
+    expect(authority).toContain('current_consent.terms_version = $3');
+    expect(authority).toContain('current_consent.privacy_version = $4');
+    expect(authority).toMatch(/NOT EXISTS \([\s\S]*FROM consent_withdrawals/);
+    expect(
+      ingestion.match(/await this\.access\.isActiveParticipant\(roundId, subjectPlayerId\)/g),
+    ).toHaveLength(2);
+    expect(runtime).toContain('return locationPolicy.mayTrack(roundId, playerId)');
+  });
+
+  it('rechecks authority after ingestion and removes a raced sample', async () => {
+    const client = new MemoryRedisLocationClient();
+    const store = new RedisTransientLocationStore(client);
+    let checks = 0;
+    const service = new AuthenticatedLocationIngestionService(
+      new LocationIngestionService(store, { now: () => new Date('2026-07-25T12:00:01.000Z') }),
+      {
+        deleteTransientLocation: (roundId, playerId) => store.deleteRound(roundId, playerId),
+        isActiveParticipant: async () => {
+          checks += 1;
+          return checks === 1;
+        },
+        maySimulate: async () => false,
+      },
+      { now: () => new Date('2026-07-25T12:00:01.000Z') },
+    );
+
+    await expect(
+      service.submit({
+        principal: {
+          kind: 'player',
+          accountId: 'account-1',
+          playerId: 'player-1',
+          platform: 'ios',
+        },
+        roundId: 'round-1',
+        source: 'device_gps',
+        subjectPlayerId: 'player-1',
+        body: {
+          capturedAt: '2026-07-25T12:00:00.000Z',
+          sequence: 1,
+          latitudeDegrees: 47.6205,
+          longitudeDegrees: -122.3493,
+          horizontalAccuracyMeters: 5,
+          speedMetersPerSecond: null,
+          isBackground: false,
+        },
+      }),
+    ).rejects.toEqual(new LocationAccessError('PARTICIPANT_NOT_FOUND'));
+    expect(checks).toBe(2);
+    expect(await store.getCurrent('round-1', 'player-1')).toBeNull();
+  });
+
+  it('reconciles transient coordinates at startup and after Redis reconnects', async () => {
+    const client = new MemoryRedisLocationClient();
+    const store = new RedisTransientLocationStore(client);
+    await store.put(rawSample('player-1', 'round-1'), RETENTION.rawLocationRedisTtlMs);
+    await store.put(rawSample('player-2', 'round-1'), RETENTION.rawLocationRedisTtlMs);
+    const policy = new LocationDataPolicy(store, {
+      accountPlayerIds: async () => [],
+      mayTrack: async (_roundId, playerId) => playerId === 'player-2',
+    });
+
+    await expect(policy.reconcile()).resolves.toBe(1);
+    expect(await store.getCurrent('round-1', 'player-1')).toBeNull();
+    expect(await store.getCurrent('round-1', 'player-2')).not.toBeNull();
+
+    const runtime = readRepoFile('apps/api/src/composition/runtime.ts');
+    expect(runtime).toContain('await locationPolicy.reconcile()');
+    expect(runtime).toMatch(/redis\.on\('ready',[\s\S]*locationPolicy[\s\S]*\.reconcile\(\)/);
   });
 
   it('invalidates proximity use through the authoritative participant check', () => {
@@ -324,5 +477,18 @@ describe('stop-tracking transitions', () => {
     expect(eligibility).toContain("participant.status !== 'active'");
     expect(eligibility).toContain("selectFrom('consent_withdrawals')");
     expect(eligibility).toContain("selectFrom('round_forfeits')");
+  });
+});
+
+describe('real-service load entrypoint', () => {
+  it('dispatches the sealed benchmark profile through the service driver', () => {
+    const wrapper = readRepoFile('scripts/run-load-benchmark.mjs');
+    const contracts = readRepoFile('scripts/validation-contracts.mjs');
+    const serviceCli = readRepoFile('tools/load/src/service-cli.ts');
+
+    expect(wrapper).toContain("runValidationEntrypoint('load-benchmark', process.argv.slice(2))");
+    expect(contracts).toContain("'src/service-cli.ts', 'benchmark'");
+    expect(serviceCli).toContain('resolveServiceLoadDispatch(argv)');
+    expect(serviceCli).toContain('runServiceLoad(configuration)');
   });
 });
