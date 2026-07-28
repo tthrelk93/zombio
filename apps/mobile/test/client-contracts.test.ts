@@ -83,11 +83,12 @@ describe('sealed player mutations', () => {
       displayName: 'Player',
       email: 'player@example.test',
       password: 'correct horse battery staple',
-      consent: {
-        termsVersion: '1',
-        privacyVersion: '1',
-        locationProcessingAcceptedAt: '2026-01-01T00:00:00.000Z',
+      legalAcceptance: {
+        acceptedAt: '2026-01-01T00:00:00.000Z',
+        termsVersion: 'terms-2026-07',
+        privacyVersion: 'privacy-2026-07',
       },
+      locationConsent: null,
     });
 
     expect(requests).toMatchObject([
@@ -101,12 +102,19 @@ describe('sealed player mutations', () => {
           adultEligibilityToken: 'adult-eligibility-token-0001',
           displayName: 'Player',
           email: 'player@example.test',
+          legalAcceptance: {
+            acceptedAt: '2026-01-01T00:00:00.000Z',
+            privacyVersion: 'privacy-2026-07',
+            termsVersion: 'terms-2026-07',
+          },
+          locationConsent: null,
         },
         method: 'POST',
         url: 'https://example.test/api/v1/accounts',
       },
     ]);
     expect(requests[1]?.body).not.toHaveProperty('dateOfBirth');
+    expect(requests[1]?.body).not.toHaveProperty('consent');
   });
 
   it('uses the adult eligibility, forfeit, consent withdrawal, and safety block contracts', async () => {
@@ -122,6 +130,7 @@ describe('sealed player mutations', () => {
         reason: 'player_request',
         forfeitedAt: '2026-01-01T00:01:00.000Z',
       },
+      { status: 'accepted', recordedAt: '2026-01-01T00:01:30.000Z' },
       { consent: 'location_processing', withdrawnAt: '2026-01-01T00:02:00.000Z' },
       {
         blockId: '00000001-0000-4000-8000-000000000003',
@@ -140,6 +149,11 @@ describe('sealed player mutations', () => {
       reason: 'player_request',
       idempotencyKey: 'forfeit-request-0001',
     });
+    await api.setLocationConsent({
+      acceptedAt: '2026-01-01T00:01:30.000Z',
+      privacyVersion: 'privacy-2026-07',
+      idempotencyKey: 'location-consent-0001',
+    });
     await api.withdrawConsent({
       consent: 'location_processing',
       idempotencyKey: 'withdraw-consent-0001',
@@ -152,6 +166,7 @@ describe('sealed player mutations', () => {
     expect(requests.map(({ method, url }) => ({ method, url }))).toEqual([
       { method: 'PUT', url: 'https://example.test/api/v1/me/adult-eligibility' },
       { method: 'POST', url: `https://example.test/api/v1/rounds/${ROUND_ID}/forfeits` },
+      { method: 'PUT', url: 'https://example.test/api/v1/me/location-consent' },
       { method: 'POST', url: 'https://example.test/api/v1/me/consent-withdrawals' },
       { method: 'POST', url: 'https://example.test/api/v1/safety/blocks' },
     ]);
