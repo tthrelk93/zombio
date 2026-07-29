@@ -115,3 +115,16 @@ proximity-token invalidation, redacted audit event, and UI state.
       and reachable without authentication where required.
 - [ ] Counsel and named owners approved the adult private US scope and a fresh
       Apple and Google policy review was completed for this build.
+
+## Evidence handling
+
+- [ ] Keep screenshots, device logs, provider exports, build files, tester
+      rosters, and approvals outside the source checkout.
+- [ ] Hash the redacted evidence bundle and create one normalized
+      `physical-device` rollout record for the exact build commit.
+- [ ] Run `scripts/pilot-ops/verify-rollout-records.mjs` against that record.
+      Its output contains only the commit, check count, status, and record
+      digest.
+- [ ] Have a named second reviewer confirm that both platform checklists are
+      complete. Do not replace an unchecked device step with automated
+      evidence.
