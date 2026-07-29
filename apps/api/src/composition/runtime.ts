@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
+
 import {
   createDatabase,
   createPostgresAdminSimulationRepository,
   createPostgresGameRuntimeRepository,
-  IdentityRoundsRepository,
   migrate,
   PostgresNotificationRepository,
   ProximitySafetyRepository,
@@ -15,40 +16,142 @@ import {
   TimeAlignedProximityVerifier,
   type RedisLocationClient,
 } from '@zombio/location';
-import { ExpoDevelopmentNotificationProvider } from '@zombio/notifications';
+import {
+  ExpoDevelopmentNotificationProvider,
+  type NotificationProvider,
+} from '@zombio/notifications';
 import pg from 'pg';
 import { createClient } from 'redis';
 
 import { GameDeadlineRecovery, GameTimerWorker, RedisGameTimerStore } from '../jobs';
-import { AccountService } from '../modules/accounts';
+import {
+  createDeletionWorker,
+  createRestoreReplayWorker,
+  createRetentionWorker,
+  startMaintenanceScheduler,
+  type DeletionWorkerStore,
+  type MaintenanceSchedulerHandle,
+  type RetentionWorkerStore,
+} from '../maintenance';
+import {
+  AccountService,
+  type AccountStore,
+  type DeviceRegistrationInput,
+} from '../modules/accounts';
 import {
   AdultEligibilityProofService,
   type AdultEligibilityVerifier,
 } from '../modules/accounts/eligibility';
-import { AdministratorAccess, AdminService } from '../modules/admin';
+import {
+  AdministratorAccess,
+  AdminService,
+  type RoundOperationsStore,
+} from '../modules/admin';
 import {
   AccessTokenSigner,
   Argon2idPasswordHasher,
   AuthService,
   RefreshTokenCodec,
+  type AuthStore,
   type Clock,
   type SessionPrincipal,
 } from '../modules/auth';
+import { ApiModuleError } from '../modules/auth/errors';
+import {
+  DeletionService,
+  InMemoryPublicDeletionRateLimiter,
+  ResendDeletionEmailSender,
+  type DeletionEmailSender,
+  type PublicDeletionStore,
+} from '../modules/deletion';
 import { GameRealtimeHub, GameRuntimeService } from '../modules/game';
 import {
   AuthenticatedLocationIngestionService,
   LocationDataPolicy,
   PostgresLocationAuthority,
+  PrivacySafeNearbyAlertSink,
   ProximityApplicationService,
 } from '../modules/location';
-import { AesGcmPushTokenProtector, NotificationWorker } from '../modules/notifications';
-import { RoundService } from '../modules/rounds';
+import {
+  AesGcmPushTokenProtector,
+  DeviceTokenService,
+  InactiveDeviceSessionError,
+  InvalidExpoPushTokenError,
+  NotificationWorker,
+} from '../modules/notifications';
+import {
+  AdminElevationTokens,
+  PasskeyService,
+  SimpleWebAuthnProvider,
+  type PasskeyStore,
+  type WebAuthnProvider,
+} from '../modules/passkeys';
+import { RoundService, type RoundStore } from '../modules/rounds';
+import { RuntimeConfigurationService } from '../modules/runtime-config';
 import { IncidentReportService } from '../modules/safety';
 import { SimulationService } from '../modules/simulation';
 import { writeApiOperationalFailure } from '../operational-events';
 import type { ApiCompositionConfig } from './config';
 
 const { Pool } = pg;
+
+type AccountLifecycleRepository = AccountStore & AuthStore & RoundStore;
+type DeletionRetentionRepository = PublicDeletionStore & DeletionWorkerStore & RetentionWorkerStore;
+
+interface DatabaseProviderFactories {
+  readonly createAccountLifecycle: (
+    database: ReturnType<typeof createDatabase>,
+  ) => AccountLifecycleRepository;
+  readonly createDeletionRetention: (
+    database: ReturnType<typeof createDatabase>,
+  ) => DeletionRetentionRepository;
+  readonly createPasskeys: (pool: pg.Pool) => PasskeyStore;
+  readonly createRoundOperations: (
+    pool: pg.Pool,
+    options: { readonly privacyVersion: string; readonly termsVersion: string },
+  ) => RoundOperationsStore;
+}
+
+function requireProviderFactory<T>(module: unknown, name: string): T {
+  if (typeof module !== 'object' || module === null) {
+    throw new Error('Integrated database provider module is unavailable');
+  }
+  const factory = (module as Record<string, unknown>)[name];
+  if (typeof factory !== 'function') {
+    throw new Error('Integrated database provider factory is unavailable');
+  }
+  return factory as T;
+}
+
+async function loadDatabaseProviderFactories(): Promise<DatabaseProviderFactories> {
+  // The provider package intentionally exposes only its stable public surface. This node owns
+  // the composition boundary, so it loads the integrated factories without widening that API.
+  const repositories = new URL(
+    '../../../../packages/database/src/repositories/',
+    import.meta.url,
+  );
+  const [account, deletion, passkeys, roundOperations] = await Promise.all([
+    import(new URL('account-lifecycle.ts', repositories).href),
+    import(new URL('deletion-retention.ts', repositories).href),
+    import(new URL('passkeys.ts', repositories).href),
+    import(new URL('round-operations.ts', repositories).href),
+  ]);
+  return {
+    createAccountLifecycle: requireProviderFactory(
+      account,
+      'createPostgresAccountLifecycleRepository',
+    ),
+    createDeletionRetention: requireProviderFactory(
+      deletion,
+      'createPostgresDeletionRetentionRepository',
+    ),
+    createPasskeys: requireProviderFactory(passkeys, 'createPostgresPasskeyRepository'),
+    createRoundOperations: requireProviderFactory(
+      roundOperations,
+      'createPostgresRoundOperationsRepository',
+    ),
+  };
+}
 
 export interface NearbyTarget {
   readonly expiresAt: string;
@@ -60,12 +163,17 @@ export interface ApiComposition {
   readonly admin: AdminService;
   readonly auth: AuthService;
   readonly clock: Clock;
+  readonly deletion: DeletionService;
+  readonly devices: DeviceTokenService;
+  readonly elevation: AdminElevationTokens;
   readonly game: GameRuntimeService;
   readonly locations: AuthenticatedLocationIngestionService;
+  readonly passkeys: PasskeyService;
   readonly proximity: ProximityApplicationService;
   readonly realtime: GameRealtimeHub;
   readonly reports: IncidentReportService;
   readonly rounds: RoundService;
+  readonly runtimeConfiguration: RuntimeConfigurationService;
   readonly simulation: SimulationService;
   close(): Promise<void>;
   createSafetyBlock(
@@ -81,33 +189,111 @@ export interface ApiComposition {
   health(): Promise<void>;
   listNearbyTargets(roundId: string, principal: SessionPrincipal): Promise<readonly NearbyTarget[]>;
   locationPlatform(accountId: string): Promise<'ios' | 'android'>;
+  runDeletionBatch(): Promise<number>;
+  runRestoreReplay(): Promise<{ readonly deletionReplays: number }>;
 }
 
 export interface CreateApiCompositionOptions {
   readonly clock?: Clock;
+  readonly deletionEmail?: DeletionEmailSender;
+  readonly notificationProvider?: NotificationProvider;
   readonly runMigrations?: boolean;
   readonly startWorkers?: boolean;
+  readonly webauthn?: WebAuthnProvider;
+}
+
+class DeviceAwareAccountService extends AccountService {
+  constructor(
+    dependencies: ConstructorParameters<typeof AccountService>[0],
+    options: ConstructorParameters<typeof AccountService>[1],
+    private readonly devices: DeviceTokenService,
+  ) {
+    super(dependencies, options);
+  }
+
+  override async registerDevice(
+    accountId: string,
+    pathDeviceId: string,
+    input: DeviceRegistrationInput,
+  ) {
+    if (pathDeviceId !== input.deviceId) {
+      throw new ApiModuleError('VALIDATION_FAILED', 'Path and body device IDs must match', 400);
+    }
+    try {
+      return await this.devices.register({ accountId, ...input });
+    } catch (error) {
+      if (error instanceof InvalidExpoPushTokenError) {
+        throw new ApiModuleError('VALIDATION_FAILED', 'Only Expo push tokens can be registered', 400);
+      }
+      if (error instanceof InactiveDeviceSessionError) {
+        throw new ApiModuleError(
+          'CONFLICT',
+          'Push tokens require an active device session',
+          409,
+        );
+      }
+      throw error;
+    }
+  }
+}
+
+function derivedElevationKey(accessTokenKey: Uint8Array): Uint8Array {
+  return createHash('sha256')
+    .update(accessTokenKey)
+    .update('zombio-admin-elevation-v1', 'utf8')
+    .digest();
+}
+
+function unavailableDeletionEmail(): DeletionEmailSender {
+  return {
+    async sendVerification() {
+      throw new Error('Deletion verification email is not configured');
+    },
+  };
 }
 
 export async function createApiComposition(
   config: ApiCompositionConfig,
   options: CreateApiCompositionOptions = {},
 ): Promise<ApiComposition> {
-  if (options.runMigrations !== false) await migrate(config.databaseUrl);
+  if (options.runMigrations !== false) {
+    const migrationDatabaseUrl =
+      config.migrationDatabaseUrl ??
+      (config.environment === 'development' ? config.databaseUrl : undefined);
+    if (migrationDatabaseUrl === undefined) {
+      throw new Error('Production migrations require a separate migration database identity');
+    }
+    await migrate(migrationDatabaseUrl);
+  }
+  const providers = await loadDatabaseProviderFactories();
 
   const clock = options.clock ?? { now: () => new Date() };
   const pool = new Pool({ connectionString: config.databaseUrl, max: 12 });
   const database = createDatabase(pool);
-  const redis = createClient({ url: config.redisUrl });
-  await redis.connect();
+  const legacyRedisUrl = config.redisUrl ?? 'redis://127.0.0.1:6379';
+  const locationRedis = createClient({ url: config.locationRedisUrl ?? legacyRedisUrl });
+  const runtimeRedis = createClient({ url: config.runtimeRedisUrl ?? legacyRedisUrl });
+  try {
+    await Promise.all([locationRedis.connect(), runtimeRedis.connect()]);
+  } catch (error) {
+    await Promise.all([
+      locationRedis.isOpen ? locationRedis.quit().catch(() => undefined) : Promise.resolve(),
+      runtimeRedis.isOpen ? runtimeRedis.quit().catch(() => undefined) : Promise.resolve(),
+      pool.end().catch(() => undefined),
+    ]);
+    throw error;
+  }
 
-  const identity = new IdentityRoundsRepository(database);
+  const identity = providers.createAccountLifecycle(database);
+  const deletionRepository = providers.createDeletionRetention(database);
   const gameRepository = createPostgresGameRuntimeRepository(pool, new DeterministicGameEngine());
   const adminRepository = createPostgresAdminSimulationRepository(
     pool,
     gameRepository,
     config.environment,
   );
+  const roundOperations = providers.createRoundOperations(pool, config.policy);
+  const passkeyRepository = providers.createPasskeys(pool);
   const safetyRepository = new ProximitySafetyRepository(database);
   const notificationRepository = new PostgresNotificationRepository(database);
   const passwords = new Argon2idPasswordHasher();
@@ -122,10 +308,10 @@ export async function createApiComposition(
     termsVersion: config.policy.termsVersion,
   };
   const locationClient: RedisLocationClient = {
-    del: (keys) => redis.del(typeof keys === 'string' ? keys : [...keys]),
-    get: (key) => redis.get(key),
-    scanIterator: (scanOptions) => redis.scanIterator(scanOptions),
-    set: (key, value, setOptions) => redis.set(key, value, setOptions),
+    del: (keys) => locationRedis.del(typeof keys === 'string' ? keys : [...keys]),
+    get: (key) => locationRedis.get(key),
+    scanIterator: (scanOptions) => locationRedis.scanIterator(scanOptions),
+    set: (key, value, setOptions) => locationRedis.set(key, value, setOptions),
   };
   const transientLocations = new RedisTransientLocationStore(locationClient);
   const locationPolicy = new LocationDataPolicy(
@@ -134,12 +320,21 @@ export async function createApiComposition(
   );
   await locationPolicy.reconcile();
   let reconcileAfterReady = true;
-  redis.on('ready', () => {
+  locationRedis.on('ready', () => {
     if (!reconcileAfterReady) return;
     void locationPolicy
       .reconcile()
       .catch(() => writeApiOperationalFailure('location-reconciliation'));
   });
+  const publicRuntime =
+    config.runtime ??
+    ({
+      adminBaseUrl: 'http://127.0.0.1:5173',
+      apiBaseUrl: `http://127.0.0.1:${config.port}`,
+      environment: 'development',
+      minimumSupportedAppVersion: '0.1.0',
+      publicBaseUrl: 'http://127.0.0.1:4173',
+    } as const);
   const auth = new AuthService(
     {
       accessTokens: new AccessTokenSigner(config.accessTokenKey, clock),
@@ -151,7 +346,8 @@ export async function createApiComposition(
     },
     { consent },
   );
-  const accounts = new AccountService(
+  const devices = new DeviceTokenService(notificationRepository, pushTokens, () => clock.now());
+  const accounts = new DeviceAwareAccountService(
     {
       clock,
       eligibility,
@@ -161,7 +357,44 @@ export async function createApiComposition(
       locationStops: locationPolicy,
     },
     { consent },
+    devices,
   );
+  const deletionEmail =
+    options.deletionEmail ??
+    (config.deletionEmail === undefined
+      ? unavailableDeletionEmail()
+      : new ResendDeletionEmailSender(config.deletionEmail.apiKey, {
+          from: config.deletionEmail.from,
+          ...(config.deletionEmail.replyTo === undefined
+            ? {}
+            : { replyTo: config.deletionEmail.replyTo }),
+        }));
+  const deletion = new DeletionService(
+    {
+      clock,
+      email: deletionEmail,
+      locationStops: locationPolicy,
+      onDeliveryFailure: () => writeApiOperationalFailure('deletion-worker'),
+      rateLimiter: new InMemoryPublicDeletionRateLimiter(),
+      store: deletionRepository,
+    },
+    { publicBaseUrl: publicRuntime.publicBaseUrl },
+  );
+  const runtimeConfiguration = new RuntimeConfigurationService({
+    apiBaseUrl: publicRuntime.apiBaseUrl,
+    deletionUrl: `${publicRuntime.publicBaseUrl}/deletion`,
+    environment: publicRuntime.environment,
+    joinUrl: `${publicRuntime.publicBaseUrl}/join`,
+    minimumSupportedAppVersion: publicRuntime.minimumSupportedAppVersion,
+    privacyUrl: `${publicRuntime.publicBaseUrl}/privacy`,
+    privacyVersion: config.policy.privacyVersion,
+    publicBaseUrl: publicRuntime.publicBaseUrl,
+    safetyUrl: `${publicRuntime.publicBaseUrl}/safety`,
+    schemaVersion: 1,
+    supportUrl: `${publicRuntime.publicBaseUrl}/support`,
+    termsUrl: `${publicRuntime.publicBaseUrl}/terms`,
+    termsVersion: config.policy.termsVersion,
+  });
   const rounds = new RoundService(
     {
       clock,
@@ -169,6 +402,7 @@ export async function createApiComposition(
       store: {
         createRoundInvite: (input) => identity.createRoundInvite(input),
         forfeitRound: (input) => identity.forfeitRound(input),
+        getRoundRoster: (roundId, playerId) => identity.getRoundRoster(roundId, playerId),
         getRoundState: (roundId, playerId) => identity.getRoundState(roundId, playerId),
         joinRound: (input) => identity.joinRound(input),
         async listRounds(input) {
@@ -185,9 +419,9 @@ export async function createApiComposition(
     eval: (
       script: string,
       input: { readonly keys: readonly string[]; readonly arguments: readonly string[] },
-    ) => redis.eval(script, { keys: [...input.keys], arguments: [...input.arguments] }),
+    ) => runtimeRedis.eval(script, { keys: [...input.keys], arguments: [...input.arguments] }),
     zAdd: (key: string, entry: { readonly score: number; readonly value: string }) =>
-      redis.zAdd(key, entry),
+      runtimeRedis.zAdd(key, entry),
   };
   const timers = new RedisGameTimerStore(timerClient);
   const game = new GameRuntimeService({
@@ -213,14 +447,15 @@ export async function createApiComposition(
     clock,
   );
   const throttle = new RedisAlertThrottle({
-    set: (key, value, setOptions) => redis.set(key, value, setOptions),
+    set: (key, value, setOptions) => locationRedis.set(key, value, setOptions),
   });
+  const nearbyAlerts = new PrivacySafeNearbyAlertSink(realtime, notificationRepository);
   const proximity = new ProximityApplicationService(
     transientLocations,
     new TimeAlignedProximityVerifier(),
     safetyRepository,
     { claim: (scope) => throttle.claim(scope) },
-    { emit: async () => undefined },
+    nearbyAlerts,
     clock,
   );
   const reports = new IncidentReportService(safetyRepository, clock);
@@ -231,9 +466,29 @@ export async function createApiComposition(
   const admin = new AdminService({
     access,
     clock,
+    generalInviteBaseUrl: `${publicRuntime.publicBaseUrl}/join`,
     locationStops: locationPolicy,
+    operations: roundOperations,
     store: adminRepository,
   });
+  const elevation = new AdminElevationTokens(
+    config.adminElevationTokenKey ?? derivedElevationKey(config.accessTokenKey),
+    clock,
+  );
+  const passkeys = new PasskeyService(
+    {
+      access,
+      clock,
+      elevationTokens: elevation,
+      store: passkeyRepository,
+      webauthn: options.webauthn ?? new SimpleWebAuthnProvider(),
+    },
+    {
+      expectedOrigin: new URL(publicRuntime.adminBaseUrl).origin,
+      rpId: new URL(publicRuntime.adminBaseUrl).hostname,
+      rpName: 'ZombIO operations',
+    },
+  );
   const simulation = new SimulationService({ access, clock, store: adminRepository });
 
   const worker = new GameTimerWorker({
@@ -242,18 +497,25 @@ export async function createApiComposition(
     afterMutation: (mutation) => locationPolicy.afterMutation(mutation),
     onMutation: (mutation) => realtime.publish(mutation),
   });
-  const notificationWorker = new NotificationWorker(
-    notificationRepository,
+  const notificationProvider =
+    options.notificationProvider ??
     new ExpoDevelopmentNotificationProvider({
       ...(config.expoPushAccessToken === undefined
         ? {}
         : { accessToken: config.expoPushAccessToken }),
-    }),
+    });
+  const notificationWorker = new NotificationWorker(
+    notificationRepository,
+    notificationProvider,
     pushTokens,
     () => clock.now(),
   );
+  const deletionWorker = createDeletionWorker(deletionRepository, clock);
+  const retentionWorker = createRetentionWorker(deletionRepository, clock);
+  const restoreReplay = createRestoreReplayWorker(deletionWorker, retentionWorker);
   let workerTimer: NodeJS.Timeout | undefined;
   let notificationTimer: NodeJS.Timeout | undefined;
+  let maintenance: MaintenanceSchedulerHandle | undefined;
   if (options.startWorkers !== false) {
     await new GameDeadlineRecovery(gameRepository, timers).reconcile(1_000);
     workerTimer = setInterval(() => {
@@ -268,27 +530,50 @@ export async function createApiComposition(
       });
     }, 1_000);
     notificationTimer.unref();
+    maintenance = startMaintenanceScheduler(
+      { deletion: deletionWorker, retention: retentionWorker },
+      (command) =>
+        writeApiOperationalFailure(command === 'deletions' ? 'deletion-worker' : 'retention-worker'),
+    );
   }
+
+  let closePromise: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    closePromise ??= (async () => {
+      reconcileAfterReady = false;
+      if (workerTimer !== undefined) clearInterval(workerTimer);
+      if (notificationTimer !== undefined) clearInterval(notificationTimer);
+      maintenance?.stop();
+      try {
+        await Promise.all([
+          locationRedis.isOpen ? locationRedis.quit() : Promise.resolve(),
+          runtimeRedis.isOpen ? runtimeRedis.quit() : Promise.resolve(),
+        ]);
+      } finally {
+        await pool.end();
+      }
+    })();
+    return closePromise;
+  };
 
   return {
     accounts,
     admin,
     auth,
     clock,
+    deletion,
+    devices,
+    elevation,
     game,
     locations,
+    passkeys,
     proximity,
     realtime,
     reports,
     rounds,
+    runtimeConfiguration,
     simulation,
-    async close() {
-      reconcileAfterReady = false;
-      if (workerTimer !== undefined) clearInterval(workerTimer);
-      if (notificationTimer !== undefined) clearInterval(notificationTimer);
-      if (redis.isOpen) await redis.quit();
-      await pool.end();
-    },
+    close,
     async createSafetyBlock(principal, blockedPlayerId, idempotencyKey) {
       const record = await safetyRepository.createSafetyBlock({
         blockedPlayerId,
@@ -329,7 +614,7 @@ export async function createApiComposition(
       };
     },
     async health() {
-      await Promise.all([pool.query('SELECT 1'), redis.ping()]);
+      await Promise.all([pool.query('SELECT 1'), locationRedis.ping(), runtimeRedis.ping()]);
     },
     async listNearbyTargets(roundId, principal) {
       const attacker = await pool.query<{ id: string; player_id: string }>(
@@ -392,5 +677,7 @@ export async function createApiComposition(
       );
       return result.rows[0]?.platform ?? 'ios';
     },
+    runDeletionBatch: () => deletionWorker.runOnce(),
+    runRestoreReplay: () => restoreReplay.runAfterRestore(),
   };
 }

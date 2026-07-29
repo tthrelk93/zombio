@@ -17,9 +17,11 @@ import {
 import { registerAccountRoutes } from './modules/accounts';
 import { registerAdminRoutes } from './modules/admin';
 import { registerAuthRoutes } from './modules/auth';
-import { registerAdultEligibilityProofRoute } from './modules/auth/adult-eligibility';
+import { registerDeletionRoutes } from './modules/deletion';
 import { registerGameRoutes } from './modules/game';
+import { registerPasskeyRoutes } from './modules/passkeys';
 import { registerRoundRoutes } from './modules/rounds';
+import { registerRuntimeConfigurationRoutes } from './modules/runtime-config';
 import { registerSimulationRoutes } from './modules/simulation';
 
 export interface BuildApiOptions {
@@ -47,18 +49,47 @@ export async function buildApi(options: BuildApiOptions = {}): Promise<FastifyIn
       options.compositionOptions,
     ));
 
-  registerAdultEligibilityProofRoute(app, {
-    proofs: { issue: (input) => composition.accounts.issueEligibilityProof(input) },
-  });
+  if (composition.runtimeConfiguration.get().environment === 'development') {
+    app.addHook('preValidation', async (request) => {
+      if (request.method !== 'POST' || request.url.split('?')[0] !== '/api/v1/accounts') return;
+      if (typeof request.body !== 'object' || request.body === null) return;
+      const body = request.body as Record<string, unknown>;
+      if (body.legalAcceptance !== undefined || typeof body.consent !== 'object') return;
+      const consent = body.consent as Record<string, unknown>;
+      const acceptedAt = consent.locationProcessingAcceptedAt;
+      if (typeof acceptedAt !== 'string') return;
+      request.body = {
+        ...body,
+        legalAcceptance: {
+          acceptedAt,
+          privacyVersion: consent.privacyVersion,
+          termsVersion: consent.termsVersion,
+        },
+        locationConsent: { acceptedAt },
+      };
+    });
+  }
+
   await registerAccountRoutes(app, { accounts: composition.accounts, auth: composition.auth });
   await registerAuthRoutes(app, composition.auth);
   await registerRoundRoutes(app, { auth: composition.auth, rounds: composition.rounds });
   await registerGameRoutes(app, { auth: composition.auth, game: composition.game });
-  await registerAdminRoutes(app, { admin: composition.admin, auth: composition.auth });
+  await registerPasskeyRoutes(app, {
+    auth: composition.auth,
+    elevation: composition.elevation,
+    passkeys: composition.passkeys,
+  });
+  await registerAdminRoutes(app, {
+    admin: composition.admin,
+    auth: composition.auth,
+    elevation: composition.elevation,
+  });
   await registerSimulationRoutes(app, {
     auth: composition.auth,
     simulation: composition.simulation,
   });
+  await registerDeletionRoutes(app, composition.deletion);
+  await registerRuntimeConfigurationRoutes(app, composition.runtimeConfiguration);
   await registerCompositionRoutes(app, composition);
 
   if (ownsComposition) {

@@ -1,4 +1,8 @@
-export { loadApiCompositionConfig, type ApiCompositionConfig } from './config';
+export {
+  loadApiCompositionConfig,
+  type ApiCompositionConfig,
+  type PublicRuntimeConfig,
+} from './config';
 export {
   createApiComposition,
   type ApiComposition,

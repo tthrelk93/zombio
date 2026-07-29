@@ -14,12 +14,22 @@ export async function startApiServer(): Promise<FastifyInstance> {
 
 export function installApiShutdownHandlers(app: FastifyInstance): void {
   let closing = false;
+  const removeHandlers = () => {
+    process.off('SIGINT', close);
+    process.off('SIGTERM', close);
+  };
   const close = () => {
     if (closing) return;
     closing = true;
-    void app.close().finally(() => {
-      process.exitCode = 0;
-    });
+    removeHandlers();
+    void app.close().then(
+      () => {
+        process.exitCode = 0;
+      },
+      () => {
+        process.exitCode = 1;
+      },
+    );
   };
   process.once('SIGINT', close);
   process.once('SIGTERM', close);

@@ -2,14 +2,30 @@ import { createHash } from 'node:crypto';
 
 import { SERVICE_PORTS } from '@zombio/contracts';
 
+export interface PublicRuntimeConfig {
+  readonly adminBaseUrl: string;
+  readonly apiBaseUrl: string;
+  readonly environment: 'development' | 'staging' | 'pilot';
+  readonly minimumSupportedAppVersion: string;
+  readonly publicBaseUrl: string;
+}
+
 export interface ApiCompositionConfig {
   readonly accessTokenKey: Uint8Array;
+  readonly adminElevationTokenKey?: Uint8Array;
   readonly administratorAccountIds: readonly string[];
   readonly databaseUrl: string;
+  readonly deletionEmail?: {
+    readonly apiKey: string;
+    readonly from: string;
+    readonly replyTo?: string;
+  };
   readonly eligibilityTokenKey: Uint8Array;
   readonly environment: 'development' | 'production';
   readonly expoPushAccessToken?: string;
   readonly host: string;
+  readonly locationRedisUrl?: string;
+  readonly migrationDatabaseUrl?: string;
   readonly policy: {
     readonly adultEligibilityVersion: string;
     readonly privacyVersion: string;
@@ -17,7 +33,10 @@ export interface ApiCompositionConfig {
   };
   readonly port: number;
   readonly pushTokenKey: Uint8Array;
-  readonly redisUrl: string;
+  /** Legacy single-service test configuration. New deployments use both Redis URLs. */
+  readonly redisUrl?: string;
+  readonly runtime?: PublicRuntimeConfig;
+  readonly runtimeRedisUrl?: string;
   readonly timerPollMs: number;
 }
 
@@ -38,6 +57,20 @@ function keyMaterial(value: string): Uint8Array {
   return createHash('sha256').update(value, 'utf8').digest();
 }
 
+function optionalValue(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  return value === undefined || value.length === 0 ? undefined : value;
+}
+
+function absoluteUrl(name: string, fallback: string): string {
+  const value = optionalValue(name) ?? fallback;
+  const parsed = new URL(value);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`${name} must be an HTTP(S) URL`);
+  }
+  return parsed.toString().replace(/\/$/u, '');
+}
+
 function positiveInteger(name: string, fallback: number): number {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
@@ -50,14 +83,35 @@ function positiveInteger(name: string, fallback: number): number {
 
 export function loadApiCompositionConfig(): ApiCompositionConfig {
   const environment = process.env.NODE_ENV === 'production' ? 'production' : 'development';
-  const expoPushAccessToken = process.env.EXPO_ACCESS_TOKEN?.trim();
+  const accessTokenSecret = requiredProductionValue(
+    environment,
+    'ZOMBIO_ACCESS_TOKEN_SECRET',
+    'zombio-development-access-token-secret',
+  );
+  const apiBaseUrl = absoluteUrl(
+    'ZOMBIO_API_BASE_URL',
+    optionalValue('RENDER_EXTERNAL_URL') ?? `http://127.0.0.1:${positiveInteger('PORT', SERVICE_PORTS.api)}`,
+  );
+  const publicBaseUrl = absoluteUrl('ZOMBIO_PUBLIC_BASE_URL', 'http://127.0.0.1:4173');
+  const adminBaseUrl = absoluteUrl('ZOMBIO_ADMIN_BASE_URL', 'http://127.0.0.1:5173');
+  const deletionEmailApiKey = optionalValue('RESEND_API_KEY');
+  const deletionEmailFrom = optionalValue('ZOMBIO_DELETION_EMAIL_FROM');
+  const deletionEmailReplyTo = optionalValue('ZOMBIO_DELETION_EMAIL_REPLY_TO');
+  const expoPushAccessToken = optionalValue('EXPO_ACCESS_TOKEN');
+  const migrationDatabaseUrl = optionalValue('ZOMBIO_MIGRATION_DATABASE_URL');
+  const locationRedisUrl =
+    optionalValue('ZOMBIO_LOCATION_REDIS_URL') ??
+    optionalValue('REDIS_URL') ??
+    'redis://127.0.0.1:6379';
+  const runtimeRedisUrl =
+    optionalValue('ZOMBIO_RUNTIME_REDIS_URL') ??
+    optionalValue('REDIS_URL') ??
+    'redis://127.0.0.1:6379';
+  const runtimeEnvironment = optionalValue('ZOMBIO_RUNTIME_ENVIRONMENT');
   return {
-    accessTokenKey: keyMaterial(
-      requiredProductionValue(
-        environment,
-        'ZOMBIO_ACCESS_TOKEN_SECRET',
-        'zombio-development-access-token-secret',
-      ),
+    accessTokenKey: keyMaterial(accessTokenSecret),
+    adminElevationTokenKey: keyMaterial(
+      optionalValue('ZOMBIO_ADMIN_ELEVATION_SECRET') ?? `${accessTokenSecret}:admin-elevation`,
     ),
     administratorAccountIds: (process.env.ZOMBIO_ADMIN_ACCOUNT_IDS ?? '')
       .split(',')
@@ -65,6 +119,15 @@ export function loadApiCompositionConfig(): ApiCompositionConfig {
       .filter((value) => value.length > 0),
     databaseUrl:
       process.env.DATABASE_URL ?? 'postgresql://zombio:zombio-local-only@127.0.0.1:5432/zombio',
+    ...(deletionEmailApiKey === undefined || deletionEmailFrom === undefined
+      ? {}
+      : {
+          deletionEmail: {
+            apiKey: deletionEmailApiKey,
+            from: deletionEmailFrom,
+            ...(deletionEmailReplyTo === undefined ? {} : { replyTo: deletionEmailReplyTo }),
+          },
+        }),
     eligibilityTokenKey: keyMaterial(
       requiredProductionValue(
         environment,
@@ -77,6 +140,8 @@ export function loadApiCompositionConfig(): ApiCompositionConfig {
       ? {}
       : { expoPushAccessToken }),
     host: process.env.HOST ?? '0.0.0.0',
+    locationRedisUrl,
+    ...(migrationDatabaseUrl === undefined ? {} : { migrationDatabaseUrl }),
     policy: {
       adultEligibilityVersion: process.env.ZOMBIO_ADULT_POLICY_VERSION ?? 'adult-v1',
       privacyVersion: process.env.ZOMBIO_PRIVACY_VERSION ?? '2026-01',
@@ -90,7 +155,21 @@ export function loadApiCompositionConfig(): ApiCompositionConfig {
         'zombio-development-push-token-secret',
       ),
     ),
-    redisUrl: process.env.REDIS_URL ?? 'redis://127.0.0.1:6379',
+    redisUrl: locationRedisUrl,
+    runtime: {
+      adminBaseUrl,
+      apiBaseUrl,
+      environment:
+        runtimeEnvironment === 'staging' || runtimeEnvironment === 'pilot'
+          ? runtimeEnvironment
+          : environment === 'production'
+            ? 'pilot'
+            : 'development',
+      minimumSupportedAppVersion:
+        optionalValue('ZOMBIO_MINIMUM_SUPPORTED_APP_VERSION') ?? '0.1.0',
+      publicBaseUrl,
+    },
+    runtimeRedisUrl,
     timerPollMs: positiveInteger('ZOMBIO_TIMER_POLL_MS', 250),
   };
 }

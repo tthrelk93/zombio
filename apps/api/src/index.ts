@@ -1,4 +1,8 @@
+import { pathToFileURL } from 'node:url';
+
 import { SERVICE_PORTS } from '@zombio/contracts';
+
+import { installApiShutdownHandlers, startApiServer } from './server';
 
 export interface ApiRuntimeConfig {
   readonly host: string;
@@ -14,5 +18,11 @@ export {
   ADULT_ELIGIBILITY_PROOF_TTL_MS,
   registerAdultEligibilityProofRoute,
 } from './modules/auth/adult-eligibility';
+export { buildApi, type BuildApiOptions } from './app';
+export * from './composition';
+export { installApiShutdownHandlers, startApiServer } from './server';
 
-// Process startup and authenticated route registration belong to later API implementation nodes.
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const app = await startApiServer();
+  installApiShutdownHandlers(app);
+}
