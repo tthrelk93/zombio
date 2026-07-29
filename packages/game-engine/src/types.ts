@@ -1,9 +1,15 @@
-import type { InfectionStatus, ParticipantState, RoundStatus } from '@zombio/contracts';
+import type {
+  InfectionStatus,
+  ParticipantState,
+  RoundStatus,
+  WinningSide,
+} from '@zombio/contracts';
 
 export const GAME_RULE_VERSION = 'milestone-1-v1' as const;
 export const INITIAL_ZOMBIE_ALGORITHM = 'mulberry32-stable-player-v1' as const;
 
 export type RoundOutcome = 'winner' | 'no-winner' | null;
+export type RoundConclusionReason = 'final_stand' | 'safety_cutoff';
 
 export type CommandRejectionReason =
   | 'round_not_scheduled'
@@ -60,10 +66,17 @@ export interface RoundSnapshot {
   readonly endedAt: number | null;
   readonly selectionSeed: number | null;
   readonly initialZombieParticipantId: string | null;
+  readonly safetyEndsAt: number | null;
+  readonly finalStandStartedAt: number | null;
+  readonly finalStandEndsAt: number | null;
+  readonly finalStandSurvivorParticipantId: string | null;
+  readonly finalStandSurvivorPlayerId: string | null;
   readonly participants: readonly ParticipantSnapshot[];
   readonly infections: readonly InfectionAttemptSnapshot[];
   readonly winnerParticipantId: string | null;
   readonly winnerPlayerId: string | null;
+  readonly winningSide: WinningSide | null;
+  readonly conclusionReason: RoundConclusionReason | null;
   readonly outcome: RoundOutcome;
   readonly revision: number;
   readonly lastEventAt: number | null;
@@ -122,6 +135,7 @@ export interface RoundStartedEvent extends EventEnvelope {
   readonly seed: number;
   readonly algorithm: typeof INITIAL_ZOMBIE_ALGORITHM;
   readonly initialZombieParticipantId: string;
+  readonly safetyEndsAt: number;
 }
 
 export interface RoundCanceledEvent extends EventEnvelope {
@@ -164,11 +178,21 @@ export interface ParticipantForfeitedEvent extends EventEnvelope {
   readonly canceledInfectionAttemptId: string | null;
 }
 
+export interface RoundFinalStandStartedEvent extends EventEnvelope {
+  readonly type: 'round.final_stand_started';
+  readonly survivorParticipantId: string;
+  readonly survivorPlayerId: string;
+  readonly endsAt: number;
+  readonly safetyEndsAt: number;
+}
+
 export interface RoundConcludedEvent extends EventEnvelope {
   readonly type: 'round.concluded';
   readonly outcome: Exclude<RoundOutcome, null>;
   readonly winnerParticipantId: string | null;
   readonly winnerPlayerId: string | null;
+  readonly winningSide: WinningSide | null;
+  readonly reason: RoundConclusionReason;
 }
 
 export interface CommandRejectedEvent extends EventEnvelope {
@@ -189,6 +213,7 @@ export type GameEvent =
   | InfectionConfirmedEvent
   | IncubationCompletedEvent
   | ParticipantForfeitedEvent
+  | RoundFinalStandStartedEvent
   | RoundConcludedEvent
   | CommandRejectedEvent
   | TimeAdvancedEvent;

@@ -1,4 +1,4 @@
-import type { Platform } from '@zombio/contracts';
+import { ExpoPushTokenSchema, type Platform } from '@zombio/contracts';
 
 import type { PushTokenProtector } from './token-protector';
 
@@ -37,6 +37,13 @@ export class InactiveDeviceSessionError extends Error {
   }
 }
 
+export class InvalidExpoPushTokenError extends TypeError {
+  constructor() {
+    super('Only Expo push tokens can be registered');
+    this.name = 'InvalidExpoPushTokenError';
+  }
+}
+
 export class DeviceTokenService {
   constructor(
     private readonly repository: DeviceTokenRepository,
@@ -44,9 +51,13 @@ export class DeviceTokenService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async register(input: RegisterPushTokenInput): Promise<void> {
-    if (input.pushToken.length < 16 || input.pushToken.length > 4_096) {
-      throw new RangeError('Push token must contain between 16 and 4096 characters');
+  async register(input: RegisterPushTokenInput): Promise<{
+    readonly deviceId: string;
+    readonly platform: Platform;
+    readonly registeredAt: string;
+  }> {
+    if (!ExpoPushTokenSchema.safeParse(input.pushToken).success) {
+      throw new InvalidExpoPushTokenError();
     }
     const now = this.now();
     if (!(await this.repository.hasActiveDeviceSession(input.accountId, input.deviceId, now))) {
@@ -64,6 +75,7 @@ export class DeviceTokenService {
       timeZone: input.timeZone,
       now,
     });
+    return { deviceId: input.deviceId, platform: input.platform, registeredAt: now.toISOString() };
   }
 
   async removeForLogout(accountId: string, deviceId: string): Promise<boolean> {

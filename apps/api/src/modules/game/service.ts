@@ -12,6 +12,7 @@ import type {
   GameTimerSink,
   InfectionAttemptView,
 } from './types';
+import { gameStateDeadlines } from './deadlines';
 
 function tokenHash(token: string): Uint8Array {
   return createHash('sha256').update(token, 'utf8').digest();
@@ -120,6 +121,11 @@ export class GameRuntimeService {
 
   private async afterCommit(result: GameRuntimeInfectionMutation): Promise<void> {
     await this.dependencies.locationPolicy?.afterMutation(result);
+    await Promise.all(
+      gameStateDeadlines(result.state).map((deadline) =>
+        this.dependencies.timers.schedule(deadline),
+      ),
+    ).catch(() => undefined);
     if (result.events.length > 0 && result.state !== null) {
       await this.dependencies.events.publish(result).catch(() => undefined);
     }
