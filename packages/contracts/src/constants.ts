@@ -24,6 +24,9 @@ export const GAME_RULES = {
   simultaneousCommandOrder: 'round_event_revision',
   disconnectedParticipantBehavior: 'remains_active',
   initialZombieSelection: 'seeded_server_random',
+  minimumEligibleParticipants: 3,
+  finalStandDurationMs: 30 * 60_000,
+  maximumRoundDurationMs: 8 * 60 * 60_000,
 } as const;
 
 export const RETENTION = {
@@ -37,6 +40,16 @@ export const RETENTION = {
   securityAuditMs: 30 * 24 * 60 * 60_000,
   securityAuditContent: 'redacted_metadata_only',
   abuseReportMs: 2 * 365 * 24 * 60 * 60_000,
+  deletionVerificationMs: 30 * 60_000,
+  adminElevationMs: 15 * 60_000,
+  completedDeletionReceiptMs: 30 * 24 * 60 * 60_000,
+} as const;
+
+export const OFFICE_PILOT = {
+  maximumTesters: 25,
+  invitationOnly: true,
+  region: 'us-oregon',
+  audience: 'adult-workplace-pilot',
 } as const;
 
 export const SERVICE_PORTS = {

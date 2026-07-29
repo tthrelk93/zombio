@@ -18,6 +18,9 @@ export type AdultEligibilityStatus = z.infer<typeof AdultEligibilityStatusSchema
 export const RoundStatusSchema = z.enum(['scheduled', 'active', 'completed', 'canceled']);
 export type RoundStatus = z.infer<typeof RoundStatusSchema>;
 
+export const WinningSideSchema = z.enum(['humans', 'zombies']);
+export type WinningSide = z.infer<typeof WinningSideSchema>;
+
 export const ParticipantStateSchema = z.enum([
   'survivor',
   'infection_pending',
