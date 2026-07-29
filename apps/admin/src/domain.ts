@@ -11,6 +11,14 @@ export interface AdminSession {
   readonly accessToken: string;
   readonly accessExpiresAt: string;
   readonly administrator: AdminIdentity;
+  readonly elevation?: AdminElevation;
+}
+
+export interface AdminElevation {
+  readonly amr: readonly ['pwd', 'webauthn'];
+  readonly expiresAt: string;
+  readonly issuedAt: string;
+  readonly token: string;
 }
 
 export type RoundEnvironment = 'development' | 'production';
@@ -39,6 +47,29 @@ export interface RoundInvite {
   readonly maxUses: number | null;
   readonly expiresAt: string;
   readonly revokedAt: string | null;
+}
+
+export interface GeneralInvite {
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly id: string;
+  readonly maximumUses: number;
+  readonly revokedAt: string | null;
+  readonly roundId: string;
+  readonly useCount: number;
+}
+
+export interface GeneralInviteCreated extends GeneralInvite {
+  readonly code: string;
+  readonly shareUrl: string;
+}
+
+export interface RoundReadiness {
+  readonly eligible: number;
+  readonly forfeited: number;
+  readonly joined: number;
+  readonly pushReady: number;
+  readonly total: number;
 }
 
 export type ParticipantState =

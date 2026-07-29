@@ -23,8 +23,14 @@ export interface AdminRoundRecord {
   readonly participantCount: number;
   readonly survivorCount: number;
   readonly zombieCount: number;
-  readonly simulatedParticipantCount: number;
+  readonly simulatedParticipantCount?: number;
   readonly eventRevision: number;
+  readonly winningSide?: 'humans' | 'zombies' | null;
+  readonly winnerPlayerId?: string | null;
+  readonly finalStandStartedAt?: string | null;
+  readonly finalStandEndsAt?: string | null;
+  readonly safetyEndsAt?: string | null;
+  readonly readiness?: RoundReadinessView;
 }
 
 export interface AdminRoundView extends AdminRoundRecord {
@@ -40,6 +46,105 @@ export interface RoundInviteView {
   readonly maxUses: number | null;
   readonly expiresAt: string;
   readonly revokedAt: string | null;
+}
+
+export interface RoundReadinessView {
+  readonly eligible: number;
+  readonly forfeited: number;
+  readonly joined: number;
+  readonly pushReady: number;
+  readonly total: number;
+}
+
+export interface GeneralInviteView {
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly id: string;
+  readonly maximumUses: number;
+  readonly revokedAt: string | null;
+  readonly roundId: string;
+  readonly useCount: number;
+}
+
+export interface GeneralInviteCreatedView extends GeneralInviteView {
+  readonly code: string;
+}
+
+export interface AdminPlayerView {
+  readonly accountStatus: 'active' | 'deleted' | 'deletion_pending' | 'suspended';
+  readonly activeRoundCount: number;
+  readonly displayName: string;
+  readonly joinedAt: string;
+  readonly playerId: string;
+  readonly reportCount: number;
+}
+
+export interface RoundOperationsStore {
+  cancelRound(input: {
+    readonly administratorAccountId: string;
+    readonly now: Date;
+    readonly reason: string;
+    readonly requestId: string;
+    readonly roundId: string;
+  }): Promise<{
+    readonly acceptedAt: string;
+    readonly eventRevision: number;
+    readonly playerIds: readonly string[];
+    readonly roundId: string;
+    readonly status: 'canceled';
+  } | null>;
+  createGeneralInvite(input: {
+    readonly administratorAccountId: string;
+    readonly expiresAt: Date;
+    readonly idempotencyKey: string;
+    readonly maximumUses: number;
+    readonly now: Date;
+    readonly requestId: string;
+    readonly roundId: string;
+  }): Promise<
+    | { readonly kind: 'created'; readonly invite: GeneralInviteCreatedView }
+    | { readonly kind: 'already-created' | 'not-found' | 'not-scheduled' }
+  >;
+  createRound(input: {
+    readonly administratorAccountId: string;
+    readonly name: string;
+    readonly now: Date;
+    readonly requestId: string;
+    readonly safetyEndsAt: Date;
+    readonly startsAt: Date;
+  }): Promise<{
+    readonly acceptedAt: string;
+    readonly eventRevision: number;
+    readonly roundId: string;
+    readonly status: 'active' | 'canceled' | 'completed' | 'scheduled';
+  }>;
+  getRound(roundId: string): Promise<AdminRoundRecord | null>;
+  getRoundReadiness(roundId: string): Promise<RoundReadinessView | null>;
+  listGeneralInvites(roundId: string): Promise<readonly GeneralInviteView[]>;
+  listPlayers(input: {
+    readonly cursor?: string;
+    readonly limit: number;
+    readonly status?: string;
+  }): Promise<{
+    readonly page: { readonly nextCursor: string | null };
+    readonly players: readonly AdminPlayerView[];
+  }>;
+  listRounds(input: {
+    readonly cursor?: string;
+    readonly limit: number;
+    readonly status?: string;
+  }): Promise<{
+    readonly page: { readonly nextCursor: string | null };
+    readonly rounds: readonly AdminRoundRecord[];
+  }>;
+  revokeGeneralInvite(input: {
+    readonly administratorAccountId: string;
+    readonly inviteId: string;
+    readonly now: Date;
+    readonly reason: string;
+    readonly requestId: string;
+    readonly roundId: string;
+  }): Promise<GeneralInviteView | null>;
 }
 
 export interface IncidentView {
