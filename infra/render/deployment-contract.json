@@ -9,6 +9,7 @@
     "role": "durable"
   },
   "publicOrigin": "https://www.zombio.example",
+  "provider": "render",
   "redis": [
     {
       "appendOnly": false,
@@ -24,5 +25,16 @@
     }
   ],
   "region": "oregon",
+  "resourceNames": {
+    "admin": "zombio-office-pilot-r2-admin",
+    "api": "zombio-office-pilot-r2-api",
+    "database": "zombio-office-pilot-r2-postgres",
+    "deletionCron": "zombio-office-pilot-r2-deletion-cron",
+    "locationRedis": "zombio-office-pilot-r2-location-redis",
+    "public": "zombio-office-pilot-r2-public",
+    "retentionCron": "zombio-office-pilot-r2-retention-cron",
+    "runtimeRedis": "zombio-office-pilot-r2-runtime-redis"
+  },
+  "resourcePrefix": "zombio-office-pilot-r2",
   "restrictedDatabaseRoles": ["zombio_app", "zombio_deletion_worker", "zombio_audit_retention"]
 }
