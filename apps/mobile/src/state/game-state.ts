@@ -1,9 +1,10 @@
 import {
   GAME_RULES,
-  ServerWebSocketMessageSchema,
+  GeneralInviteCodeSchema,
+  OfficePilotServerWebSocketMessageSchema,
   UuidSchema,
   type ParticipantState,
-  type ServerWebSocketMessage,
+  type OfficePilotServerWebSocketMessage,
 } from '@zombio/contracts';
 
 import type { RoundState } from '../api';
@@ -15,6 +16,11 @@ export interface InfectionView {
 }
 
 export interface LiveRound {
+  readonly finalStand: {
+    readonly endsAt: string;
+    readonly startedAt: string;
+    readonly survivorPlayerId: string;
+  } | null;
   readonly infection: InfectionView | null;
   readonly proximityExpiresAt: string | null;
   readonly proximityToken: string | null;
@@ -35,9 +41,15 @@ export interface ParsedRoundInvite {
   readonly roundId: string;
 }
 
+export interface PendingInviteLink {
+  readonly inviteCode: string;
+  readonly roundId: string | null;
+}
+
 export type RoundOutcome = 'infected' | 'no-winner' | 'ongoing' | 'winner';
 
 export const EMPTY_LIVE_ROUND: LiveRound = {
+  finalStand: null,
   infection: null,
   proximityExpiresAt: null,
   proximityToken: null,
@@ -131,7 +143,7 @@ export function hasRevisionGap(currentRevision: number | null, incomingRevision:
 }
 
 export function applyServerMessage(live: LiveRound, input: unknown): LiveRound {
-  const message = ServerWebSocketMessageSchema.parse(input);
+  const message = OfficePilotServerWebSocketMessageSchema.parse(input);
   switch (message.type) {
     case 'connection.ready':
     case 'error':
@@ -202,6 +214,7 @@ export function applyServerMessage(live: LiveRound, input: unknown): LiveRound {
       }
       return {
         ...live,
+        finalStand: null,
         proximityExpiresAt: null,
         proximityToken: null,
         threatNearby: false,
@@ -213,17 +226,67 @@ export function applyServerMessage(live: LiveRound, input: unknown): LiveRound {
             ...live.roundState.round,
             endedAt: message.occurredAt,
             status: 'completed',
+            winningSide: message.winningSide ?? null,
+          },
+        },
+      };
+    case 'round.final_stand_started':
+      if (!live.roundState || live.roundState.round.id !== message.roundId) {
+        return live;
+      }
+      return {
+        ...live,
+        finalStand: {
+          endsAt: message.finalStandEndsAt,
+          startedAt: message.finalStandStartedAt,
+          survivorPlayerId: message.survivorPlayerId,
+        },
+        roundState: {
+          ...live.roundState,
+          revision: message.revision,
+          round: {
+            ...live.roundState.round,
+            finalStandEndsAt: message.finalStandEndsAt,
+            finalStandStartedAt: message.finalStandStartedAt,
+            safetyEndsAt: message.safetyEndsAt,
           },
         },
       };
   }
 }
 
-export function messageRevision(message: ServerWebSocketMessage): number | null {
+export function expireProximityCapability(live: LiveRound, now = Date.now()): LiveRound {
+  if (live.proximityExpiresAt === null || Date.parse(live.proximityExpiresAt) > now) {
+    return live;
+  }
+  return {
+    ...live,
+    proximityExpiresAt: null,
+    proximityToken: null,
+    threatNearby: false,
+  };
+}
+
+export function applyPolledProximityCapability(
+  live: LiveRound,
+  target: { readonly expiresAt: string; readonly proximityToken: string } | null,
+): LiveRound {
+  if (!target) {
+    return expireProximityCapability(live);
+  }
+  return {
+    ...live,
+    proximityExpiresAt: target.expiresAt,
+    proximityToken: target.proximityToken,
+  };
+}
+
+export function messageRevision(message: OfficePilotServerWebSocketMessage): number | null {
   if (
     message.type === 'participant.changed' ||
     message.type === 'round.ended' ||
-    message.type === 'round.snapshot'
+    message.type === 'round.snapshot' ||
+    message.type === 'round.final_stand_started'
   ) {
     return message.type === 'round.snapshot' ? message.state.revision : message.revision;
   }
@@ -255,6 +318,32 @@ export function parseRoundInvite(value: string): ParsedRoundInvite | null {
 
 export function parseInviteRoundId(value: string): string | null {
   return parseRoundInvite(value)?.roundId ?? null;
+}
+
+export function parsePendingInviteLink(value: string): PendingInviteLink | null {
+  const parsedRound = parseRoundInvite(value);
+  if (parsedRound?.inviteCode) {
+    const code = GeneralInviteCodeSchema.safeParse(parsedRound.inviteCode);
+    return code.success ? { inviteCode: code.data, roundId: parsedRound.roundId } : null;
+  }
+
+  try {
+    const url = new URL(value);
+    const fragment = decodeURIComponent(url.hash.slice(1));
+    const fragmentCode = fragment.includes('=')
+      ? new URLSearchParams(fragment).get('code')
+      : fragment;
+    const code = GeneralInviteCodeSchema.safeParse(fragmentCode);
+    if (!code.success) {
+      return null;
+    }
+    const roundId = UuidSchema.safeParse(
+      url.searchParams.get('roundId') ?? url.pathname.split('/').filter(Boolean).at(-1),
+    );
+    return { inviteCode: code.data, roundId: roundId.success ? roundId.data : null };
+  } catch {
+    return null;
+  }
 }
 
 export const CLIENT_GAME_RULES = {

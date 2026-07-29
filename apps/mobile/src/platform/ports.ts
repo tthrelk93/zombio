@@ -82,7 +82,7 @@ export interface NotificationPort {
   configureForegroundPresentation(): void;
   configureAndroidChannel(): Promise<void>;
   requestPermission(): Promise<boolean>;
-  getDevicePushToken(): Promise<string>;
+  getExpoPushToken(projectId: string): Promise<string>;
   observeData(onData: (data: unknown) => void): () => void;
 }
 

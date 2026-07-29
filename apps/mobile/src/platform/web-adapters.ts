@@ -58,7 +58,7 @@ export function createWebPlatformPorts(): MobilePlatformPorts {
   let activeLocationTask: string | null = null;
 
   const ports: MobilePlatformPorts = {
-    appVersion: '0.1.0-web',
+    appVersion: '0.2.0-web',
     lifecycle: {
       currentState: 'active',
       observe() {
@@ -118,8 +118,8 @@ export function createWebPlatformPorts(): MobilePlatformPorts {
       async requestPermission() {
         return true;
       },
-      async getDevicePushToken() {
-        return 'zombio-playwright-web-push-token';
+      async getExpoPushToken() {
+        return 'ExpoPushToken[zombio-playwright-web-token]';
       },
       observeData(onData) {
         notificationObservers.add(onData);

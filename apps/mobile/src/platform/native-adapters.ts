@@ -23,7 +23,7 @@ export function createNativePlatformPorts(): MobilePlatformPorts {
   const operatingSystem = Platform.OS as MobileOperatingSystem;
 
   return {
-    appVersion: Constants.expoConfig?.version ?? '0.1.0',
+    appVersion: Constants.expoConfig?.version ?? '0.2.0',
     lifecycle: {
       get currentState() {
         return AppState.currentState;
@@ -88,9 +88,9 @@ export function createNativePlatformPorts(): MobilePlatformPorts {
         }
         return permissions.status === Notifications.PermissionStatus.GRANTED;
       },
-      async getDevicePushToken() {
-        const token = await Notifications.getDevicePushTokenAsync();
-        return typeof token.data === 'string' ? token.data : JSON.stringify(token.data);
+      async getExpoPushToken(projectId) {
+        const token = await Notifications.getExpoPushTokenAsync({ projectId });
+        return token.data;
       },
       observeData(onData) {
         const received = Notifications.addNotificationReceivedListener((notification) => {

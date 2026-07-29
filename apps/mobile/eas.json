@@ -1,9 +1,11 @@
 {
   "cli": {
+    "appVersionSource": "remote",
     "version": ">= 16.0.0"
   },
   "build": {
     "development": {
+      "channel": "development",
       "developmentClient": true,
       "distribution": "internal",
       "android": {
@@ -11,8 +13,14 @@
       }
     },
     "preview": {
+      "channel": "preview",
       "distribution": "internal"
     },
-    "production": {}
+    "production": {
+      "autoIncrement": true,
+      "channel": "production",
+      "credentialsSource": "remote",
+      "distribution": "store"
+    }
   }
 }
