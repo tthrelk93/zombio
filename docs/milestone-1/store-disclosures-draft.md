@@ -1,13 +1,13 @@
-# Draft Apple and Google disclosures
+# Apple and Google pilot disclosures
 
-## Use of this draft
+## Use of these disclosures
 
-These answers describe the intended Milestone 1 binary. They are not final
-store submissions. Compare them with the shipped permissions, SDKs, network
-traffic, server behavior, processor terms, and public URLs. Counsel and a fresh
+These answers describe the July 28, 2026 office-pilot binary. Store submission
+still requires comparison with the shipped permissions, SDKs, network traffic,
+server behavior, processor terms, and public URLs. Counsel and a fresh
 platform-policy review are required before broader distribution.
 
-Official review sources checked for this draft:
+Official review sources checked for these disclosures:
 
 - Apple [App Review Guidelines][apple-review] and
   [App Privacy Details][apple-privacy]
@@ -19,13 +19,13 @@ Official review sources checked for this draft:
 
 ## Apple purpose strings
 
-`NSLocationWhenInUseUsageDescription` draft:
+`NSLocationWhenInUseUsageDescription`:
 
 > ZombIO uses your precise location during an active round to verify when
 > participating players are close enough for game events. Other players never
 > see your location.
 
-`NSLocationAlwaysAndWhenInUseUsageDescription` draft:
+`NSLocationAlwaysAndWhenInUseUsageDescription`:
 
 > ZombIO uses your precise location during an active round, including while
 > the app is in the background, to verify nearby-player events. Tracking stops
@@ -40,7 +40,7 @@ The current `apps/mobile/app.config.ts` strings are shorter foundation text.
 The mobile owner must replace them with the reviewed release text and verify
 the generated `Info.plist`. This node does not own manifests or runtime code.
 
-## Apple App Privacy draft
+## Apple App Privacy disclosure
 
 <!-- markdownlint-disable MD013 -->
 
@@ -113,7 +113,7 @@ available but disables joining a location-based round.
   production tracks. Remove superseded bundles that still request an
   unapproved permission.
 
-## Google Data safety draft
+## Google Data safety disclosure
 
 Declare data as collected when it leaves the device, even if the server keeps
 it briefly.
