@@ -45,7 +45,10 @@ async function loadProbeAdapter(specifier) {
 }
 
 export async function executeVerifier(verifier, argv, { adapter } = {}) {
-  if (argv.length === 1 && argv[0] === '--check-contract') {
+  const isContractMode =
+    (argv.length === 1 && argv[0] === '--check-contract') ||
+    (argv.length === 2 && argv[0] === '--mode' && argv[1] === 'contract');
+  if (isContractMode) {
     return verifierContract(verifier);
   }
   const allowAdapter = verifier === 'probe-deployed-environment';

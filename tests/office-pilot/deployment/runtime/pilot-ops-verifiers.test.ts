@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -19,6 +20,53 @@ const execFileAsync = promisify(execFile);
 const temporaryDirectories: string[] = [];
 const commitSha = '615ffaeeebc945b7f908a134149f7f54c4632d62';
 const otherCommitSha = '90cd6844aba8bb1b58015801c313c6376e2b0fc0';
+const repositoryRoot = fileURLToPath(new URL('../../../../', import.meta.url));
+const contractArguments = [['--check-contract'], ['--mode', 'contract']] as const;
+const contractModeGuard = `
+import childProcess from 'node:child_process';
+import dgram from 'node:dgram';
+import http from 'node:http';
+import http2 from 'node:http2';
+import https from 'node:https';
+import { syncBuiltinESMExports } from 'node:module';
+import net from 'node:net';
+import tls from 'node:tls';
+
+const denied = (action) => () => {
+  throw new Error(\`Contract mode attempted \${action}\`);
+};
+
+process.env = new Proxy(process.env, {
+  get(target, property, receiver) {
+    if (property === 'EXPO_TOKEN' || property === 'RENDER_API_KEY') {
+      throw new Error(\`Contract mode read credential \${property}\`);
+    }
+    return Reflect.get(target, property, receiver);
+  },
+});
+
+childProcess.exec = denied('a child process');
+childProcess.execFile = denied('a child process');
+childProcess.fork = denied('a child process');
+childProcess.spawn = denied('a child process');
+dgram.createSocket = denied('network access');
+http.get = denied('network access');
+http.request = denied('network access');
+http2.connect = denied('network access');
+https.get = denied('network access');
+https.request = denied('network access');
+net.connect = denied('network access');
+net.createConnection = denied('network access');
+tls.connect = denied('network access');
+globalThis.fetch = denied('network access');
+globalThis.WebSocket = class {
+  constructor() {
+    throw new Error('Contract mode attempted network access');
+  }
+};
+syncBuiltinESMExports();
+`;
+const contractModeGuardUrl = `data:text/javascript,${encodeURIComponent(contractModeGuard)}`;
 
 const verifierNames = [
   'verify-production-contract',
@@ -69,30 +117,43 @@ afterEach(async () => {
 });
 
 describe('pilot operations verifier canary', () => {
-  it('tracks exactly the 15 required side-effect-free contract entrypoints', async () => {
+  it('keeps both exact contract argv forms static and side-effect-free', async () => {
     expect(Object.keys(PILOT_VERIFIERS)).toEqual(verifierNames);
     for (const verifier of verifierNames) {
       const script = new URL(`../../../../scripts/pilot-ops/${verifier}.mjs`, import.meta.url);
-      const { stdout, stderr } = await execFileAsync(
-        process.execPath,
-        [script.pathname, '--check-contract'],
-        {
-          env: {
-            ...process.env,
-            RENDER_API_KEY: 'must-not-be-read',
-            EXPO_TOKEN: 'must-not-be-read',
+      for (const argv of contractArguments) {
+        const { stdout, stderr } = await execFileAsync(
+          process.execPath,
+          [
+            '--permission',
+            `--allow-fs-read=${repositoryRoot}`,
+            '--import',
+            contractModeGuardUrl,
+            script.pathname,
+            ...argv,
+          ],
+          {
+            env: {
+              RENDER_API_KEY: 'must-not-be-read',
+              EXPO_TOKEN: 'must-not-be-read',
+            },
           },
-        },
-      );
-      expect(stderr).toBe('');
-      expect(JSON.parse(stdout)).toEqual({
-        schemaVersion: 1,
-        verifier,
-        runId: PILOT_RUN_ID,
-        provider: verifierContract(verifier).provider,
-        mode: 'read-only',
-        requiredChecks: verifierContract(verifier).requiredChecks,
-      });
+        );
+        expect(stderr).toBe('');
+        const output = JSON.parse(stdout);
+        expect(output).toEqual({
+          schemaVersion: 1,
+          verifier,
+          runId: PILOT_RUN_ID,
+          provider: verifierContract(verifier).provider,
+          mode: 'read-only',
+          requiredChecks: verifierContract(verifier).requiredChecks,
+        });
+        expect(output).not.toHaveProperty('checks');
+        expect(output).not.toHaveProperty('evidenceSha256');
+        expect(output).not.toHaveProperty('observedAt');
+        expect(output).not.toHaveProperty('status');
+      }
     }
   });
 
